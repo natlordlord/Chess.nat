@@ -19,6 +19,9 @@
     "api/abfall.py": {
       "maxDuration": 60,
       "excludeFiles": "{voice,test,games,icons,supabase,node_modules,vendor,img,sounds,assets}/**"
+    },
+    "api/brief.js": {
+      "maxDuration": 60
     }
   },
   "headers": [
