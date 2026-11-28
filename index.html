@@ -2937,7 +2937,7 @@ h1.h-title{letter-spacing:-.02em}
 <script src="config.js"></script>
 <script src="platform.js"></script>
 <script>
-const CHESSNAT_BUILD = "1795883370";
+const CHESSNAT_BUILD = "1795891393";
 /* ===== Languages: English is built in; German comes as a dictionary (data/i18n_de.json).
    Every text the app shows is translated the moment it lands on the page: exact sentences by lookup,
    sentences with names or numbers in them by pattern ("{0} won" → "{0} hat gewonnen").
@@ -14673,7 +14673,7 @@ const PushPrefs = {
         sub: L("Erinnerung, bevor ein Spiel losgeht", "Reminder before a match starts"), subs: [
         ["tipp.bl", "Bundesliga"], ["tipp.pokal", "DFB-Pokal"], ["tipp.cl", "Champions League"], ["tipp.nt", L("Nationalmannschaft", "National team")],
         ["tipp.fight", L("UFC, Boxen, Kampfsport", "UFC, boxing, fighting")], ["tipp.hb", "Handball"], ["tipp.chess", L("Schach", "Chess")], ["tipp.lol", "League of Legends"], ["tipp.other", L("Sonstiges", "Other")]]},
-      ...(window.Brief && Brief.on() ? [{h: L("Briefkasten", "Mailbox"), items: [["brief", L("Fristen und Briefe", "Deadlines and letters"), L("7 und 2 Tage vor einer Frist, am Tag selbst, und wenn dir jemand einen Brief gibt", "7 and 2 days before a deadline, on the day, and when someone hands you a letter")]]}] : []),
+      ...(window.Brief && Brief.on() ? [{h: L("Briefkasten", "Mailbox"), items: [["brief", L("Fristen und Briefe", "Deadlines and letters"), L("Wenn ein Brief gelesen ist, 7 und 2 Tage vor einer Frist, am Tag selbst, und wenn dir jemand einen Brief gibt", "When a letter has been read, 7 and 2 days before a deadline, on the day, and when someone hands you a letter")]]}] : []),
       {h: L("Haushalt", "Household"), items: [
         ["home", L("Haushalt", "Household"), L("Wer dran ist, was noch offen ist, Danke", "Whose turn it is, what's still open, thanks")]]}];
   },
@@ -15429,7 +15429,7 @@ const Ranks = {
 <script src="data/foods_bls.js?v=1"></script>
 <script src="data/foods.js?v=4"></script>
 <script src="games/kcal.js?v=197"></script>
-<script src="games/brief.js?v=1"></script>
+<script src="games/brief.js?v=2"></script>
 <script src="invite.js?v=6"></script>
 <script>boot();</script>
 </body>

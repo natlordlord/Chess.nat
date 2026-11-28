@@ -21,7 +21,7 @@
       "excludeFiles": "{voice,test,games,icons,supabase,node_modules,vendor,img,sounds,assets}/**"
     },
     "api/brief.js": {
-      "maxDuration": 60
+      "maxDuration": 300
     }
   },
   "headers": [
