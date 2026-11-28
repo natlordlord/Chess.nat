@@ -56,6 +56,9 @@ module.exports = db => {
   const shopOwns = (uid, l) => R.shop_lists.some(s => s.id === l && s.owner === uid);
   const shopCan = (uid, l) => shopOwns(uid, l) || R.shop_members.some(m => m.list_id === l && m.user_id === uid);
   const isAdmin = uid => db.admins.includes(uid);
+  /* Briefkasten: admins, who is in mail_access, and who already has letters */
+  const mailAllowed = u => !!u && (isAdmin(u) || R.mail_access.some(a => a.user_id === u) || R.mail_letters.some(l => l.user_id === u));
+  const vec = t => { try { return JSON.parse(t); } catch(e) { return null; } };
   const own = col => ({all: (r, u) => r[col] === u});
   const T = () => true;
   const homeOwns = (u, g) => R.home_groups.some(x => x.id === g && x.owner === u), homeCan = (u, g) => homeOwns(u, g) || R.home_members.some(m => m.group_id === g && m.user_id === u);
@@ -65,7 +68,9 @@ module.exports = db => {
   const POLICIES = {
     chess_promos: {select: (r, u) => !!u}, chess_promo_cheers: {select: (r, u) => !!u},
     kcal_portions: {select: (r, u) => r.user_id === u || r.shared, insert: (r, u) => r.user_id === u, update: (r, u) => r.user_id === u, delete: (r, u) => r.user_id === u},
-    kv: own("user_id"), chess_push: own("user_id"), chess_notify: own("user_id"), kcal_body: own("user_id"), kcal_weights: own("user_id"),
+    kv: own("user_id"), chess_push: own("user_id"), chess_notify: own("user_id"),
+    mail_access: {select: (r, u) => r.user_id === u || isAdmin(u)}, mail_folders: own("user_id"),
+    mail_letters: {select: (r, u) => r.user_id === u, insert: (r, u) => r.user_id === u && r.scanned_by === u && mailAllowed(u), update: {using: (r, u) => r.user_id === u, check: (r, u) => r.user_id === u}, delete: (r, u) => r.user_id === u}, kcal_body: own("user_id"), kcal_weights: own("user_id"),
     chess_players: {select: T, insert: (r, u) => r.id === u, update: {using: (r, u) => r.id === u, check: (r, u) => r.id === u}},
     home_groups: {select: (r, u) => r.owner === u || homeCan(u, r.id), insert: (r, u) => r.owner === u, update: {using: (r, u) => r.owner === u, check: (r, u) => r.owner === u}, delete: (r, u) => r.owner === u},
     home_members: {select: (r, u) => homeCan(u, r.group_id), insert: (r, u) => homeOwns(u, r.group_id), delete: (r, u) => homeOwns(u, r.group_id) || r.user_id === u},
@@ -173,6 +178,11 @@ module.exports = db => {
       return "done"; },
     kcal_can_see: (u, a) => kcalCanSee(u, a.owner), shop_can: (u, a) => shopCan(u, a.l), shop_owns: (u, a) => shopOwns(u, a.l),
     news_is_admin: u => isAdmin(u), push_config: () => ({}), events_summary: () => [],
+    mail_allowed: u => mailAllowed(u),
+    mail_search(u, {q, n}){ const v = vec(q); if (!u || !v) return []; const cos = (a, b) => { let s = 0, x = 0, y = 0; for (let i = 0; i < a.length; i++){ s += a[i] * (b[i] || 0); x += a[i] * a[i]; y += (b[i] || 0) * (b[i] || 0); } return s / (Math.sqrt(x * y) || 1); };
+      return R.mail_letters.filter(l => l.user_id === u && l.emb).map(l => ({id: l.id, score: cos(v, vec(l.emb) || [])})).sort((a, b) => b.score - a.score).slice(0, Math.min(Math.max(n || 8, 1), 30)); },
+    mail_give(u, {p_id, p_to}){ const l = R.mail_letters.find(x => x.id === p_id && x.user_id === u); if (!l) return "not_found"; if (!p_to || p_to === u) return "invalid"; if (!friends(u, p_to)) return "not_friends";
+      l.user_id = p_to; l.remind_stage = 0; if (!R.mail_folders.some(f => f.user_id === p_to && f.path === l.folder)) R.mail_folders.push({user_id: p_to, path: l.folder, emoji: "📁", about: null, created_at: db.now()}); return "ok"; },
     /* public.kcal_foods_lookup: reads the checked foods by name, never writes */
     kcal_foods_lookup(u, {names}){ if (!u) raise("Bitte anmelden"); if (!Array.isArray(names) || names.length > 40) return [];
       const key = t => String(t || "").replace(/\(.*?\)/g, " ").toLowerCase().replace(/[äöüßéèêàáâíóúñç]/g, ch => "aouseeeaaaiounc"["äöüßéèêàáâíóúñç".indexOf(ch)]).replace(/[^a-z0-9]+/g, " ").trim().slice(0, 60);

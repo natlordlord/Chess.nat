@@ -127,6 +127,14 @@ function ai(req){
   /* Frag Nat: answers with what arrived (the newest weight, how many days, the question), so a test can see the data went along */
   if (kind === "answer"){ global.__aiChat = (global.__aiChat || []).concat([user]); const kg = (/Gewicht \(neueste zuerst\): \S+ ([\d.,]+) kg/.exec(user) || [])[1], q = (/FRAGE: (.*)$/m.exec(user) || [])[1] || "", days = (user.split("Tage mit Einträgen")[1] || "").split("\n").filter(l => /^\d{4}-/.test(l)).length;
     return {answer: `Zu „${q}“: Dein letztes Gewicht ist **${kg || "?"} kg**, ${days} Tage sind eingetragen.\n- Wieg dich morgens nüchtern\n- Achte auf den Wochenschnitt`, more: ["Und am Wochenende?", "Wie viel Protein brauche ich?"]}; }
+  /* Briefkasten: every photographed letter is a payment reminder from the hkk; a question names the letters it got */
+  if (kind === "brief"){ global.__brief = (global.__brief || 0) + 1; const has = (/VORHANDENE ORDNER:\n([\s\S]*?)\n\n/.exec(user) || [])[1] || "", fo = "Krankenkasse & Gesundheit/hkk";
+    const due = new Date(Date.now() + 5 * 864e5).toISOString().slice(0, 10);
+    return {readable: true, title: "hkk Zahlungserinnerung November", sender: "hkk Krankenkasse", recipient: /Mila/.test(user) ? "Mila Muster" : "Nat Tester", kind: "Zahlungserinnerung", letter_date: "2026-11-20",
+      summary: "Die hkk erinnert an den offenen Beitrag für November.", labels: ["hkk", "Krankenkasse", "Beitrag", "Zahlungserinnerung", "2026"], folder: fo, folder_new: !has.includes(fo), folder_emoji: "🏥",
+      folder_about: "Post von der hkk", amount: 84.5, currency: "€", due_date: due, action: "84,50 € überweisen", reference: "KV-123456", iban: "DE12 3456 7890 1234 5678 90",
+      text: "hkk Krankenkasse\nZahlungserinnerung\nBitte überweisen Sie 84,50 € bis zum Fälligkeitsdatum.", confidence: .9, question: "", options: []}; }
+  if (kind === "brief_answer"){ const ids = [...user.matchAll(/^id ([0-9a-f-]{36})$/gm)].map(m => m[1]); return {answer: ids.length ? "Die hkk will 84,50 € von dir." : "Nichts gefunden.", ids}; }
   /* a photographed nutrition table: the numbers "printed" on the test pack */
   if (kind === "label") return {readable: true, name: "Skyr Vanille", brand: "Milbona", unit: "g", kcal: 76, kj: 322, fat: 0.2, satfat: 0.1, carbs: 9.4, sugar: 9.1, fiber: -1, protein: 9.0, salt: 0.13};
   if (kind === "shop"){ const words = said.split(/,| und /).map(s => s.trim()).filter(Boolean), dish = words.filter(w => /lasagne|chili|kuchen|pizza/i.test(w));
@@ -248,6 +256,7 @@ const server = http.createServer((req, res) => {
       if (p === "/functions/v1/tipp-pm") return send(200, {n: 0});
       if (p.startsWith("/storage/v1/") || p.startsWith("/functions/v1/")) return send(200, {});
       if (p === "/api/kcal") return await vercel("kcal.js", req, res, q, raw);
+      if (p === "/api/brief") return await vercel("brief.js", req, res, q, raw);
       if (p === "/api/food") return await vercel("food.js", req, res, q, raw);
       if (p === "/api/foods") return await vercel("foods.js", req, res, q, raw);
       if (p === "/api/spotify") return await vercel("spotify.js", req, res, q, raw);

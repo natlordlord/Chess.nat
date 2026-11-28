@@ -1514,6 +1514,77 @@ const PARTS = {
   },
 
   /* ---------- jede Seite einmal öffnen, am Handy und am PC ---------- */
+  /* ---------- Briefkasten (Wunsch von Nat): scannen, die KI liest und legt ab, Fristen, Suche, weitergeben ---------- */
+  async brief(browser){
+    await fetch(L.BASE + "/__fake/admin?u=" + ID.tester + "&on=1");
+    const m0 = await L.open(browser, "mila"); await sleep(3500);
+    ok(await has(m0, '#tabbar [data-t="tipp"]') && !(await has(m0, '#tabbar [data-t="brief"]')), "ohne Briefkasten: unten bleibt das Tippspiel");
+    await clean(m0, "Briefkasten (ohne)"); await m0.context().close();
+    const page = await L.open(browser, "tester"); await sleep(3500);
+    ok(await has(page, '#tabbar [data-t="brief"]') && !(await has(page, '#tabbar [data-t="tipp"]')), "unten: Briefe statt Tippspiel");
+    await page.evaluate(() => openSheet()); await sleep(400);
+    ok(await has(page, '#sheet [data-s="tipp"]'), "das Tippspiel steht jetzt unter Mehr"); await page.evaluate(() => { const s = document.getElementById("sheet"); if (s) s.remove(); document.querySelectorAll(".sheet-bg,.sheetbg").forEach(e => e.remove()); });
+    await page.goto(L.BASE + "/#brief"); await sleep(2500);
+    ok(/Briefkasten ist leer/.test(await txt(page, "#main")), "leerer Briefkasten erklärt, wie es geht", (await txt(page, "#main")).slice(0, 200)); await page.shot("brief-leer");
+    /* the letter finder (OpenCV): a white sheet lying askew on a dark table is found, cut out and made straight */
+    const det = await page.evaluate(async () => { const c = document.createElement("canvas"); c.width = 1600; c.height = 1200; const x = c.getContext("2d"); x.fillStyle = "#5a3d24"; x.fillRect(0, 0, 1600, 1200);
+      for (let i = 0; i < 60; i++){ x.fillStyle = "rgba(0,0,0," + (Math.random() * .15) + ")"; x.fillRect(0, i * 20, 1600, 8); }
+      const P = [[420, 180], [1180, 260], [1120, 1100], [360, 1020]]; x.beginPath(); P.forEach((p, i) => x[i ? "lineTo" : "moveTo"](p[0], p[1])); x.closePath(); x.fillStyle = "#f6f4ef"; x.fill();
+      x.fillStyle = "#333"; for (let i = 0; i < 14; i++) x.fillRect(480 + i * 3, 300 + i * 50, 500, 10);
+      const cv = (await Brief._t.loadCv()).cv, q = Brief._t.findDoc(cv, c, 480), o = q && Brief._t.warp(cv, c, q);
+      return {q: q && q.map(p => [Math.round(p.x), Math.round(p.y)]), w: o && o.width, h: o && o.height}; });
+    const near = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]) < 30;
+    ok(det.q && [[420, 180], [1180, 260], [1120, 1100], [360, 1020]].every((p, i) => near(p, det.q[i])) && det.h > det.w, "Brief-Erkennung: schief liegendes Blatt gefunden, alle vier Ecken, gerade ausgeschnitten", JSON.stringify(det));
+    /* scanning with the camera in the app (the test's camera shows a test picture, no letter): two pages by hand, then Fertig */
+    await page.tap("#bkscan"); await sleep(800);
+    ok(await has(page, ".bk-scan #bkhow:not([hidden])"), "beim ersten Mal: kleine Anleitung mit Film"); await page.shot("brief-anleitung");
+    await page.tap("#bkgo"); await sleep(2500);
+    ok(await page.evaluate(() => { const v = document.querySelector(".bk-vid"); return !!v && v.videoWidth > 0; }), "die Kamera läuft im App-Fenster");
+    await page.tap("#bkshut"); await sleep(1500); await page.tap("#bkshut"); await sleep(1500);
+    ok(/2/.test(await txt(page, "#bkstack")), "zwei Seiten aufgenommen", await txt(page, "#bkstack")); await page.shot("brief-kamera");
+    await page.tap("#bkdone"); await page.waitForSelector(".bk-file .bk-ok", {timeout: 20000}).catch(() => {});
+    const res = await txt(page, ".bk-file"); await page.shot("brief-abgelegt");
+    ok(/hkk Zahlungserinnerung November/.test(res) && /hkk/.test(res) && /84,50/.test(res) && /erinnere dich/.test(res), "gelesen und abgelegt: Titel, Ordner, Frist mit Erinnerung", res.slice(0, 300));
+    let L1 = await L.table("mail_letters"); const l1 = L1[0] || {};
+    ok(L1.length === 1 && l1.user_id === ID.tester && l1.pages === 2 && l1.folder === "Krankenkasse & Gesundheit/hkk" && l1.amount === 84.5 && l1.due_date && l1.emb && /\.pdf$/.test(l1.file_path || "") && (l1.labels || []).includes("hkk"), "in der Datenbank: 2 Seiten, Ordner, Betrag, Frist, Schlagwörter, Suchvektor, PDF", JSON.stringify(L1.map(l => [l.pages, l.folder, l.amount, l.due_date, !!l.emb, l.file_path])));
+    ok((await L.table("mail_folders")).some(f => f.path === "Krankenkasse & Gesundheit/hkk" && f.user_id === ID.tester), "den Ordner hat die KI angelegt");
+    const pdf = await page.evaluate(async p => { const {data} = await ChessSite.sb.storage.from("briefe").download(p); const t = await data.text(); return {head: t.includes("%PDF-1.4") ? "%PDF-1.4" : t.slice(0, 8), count: (/\/Count (\d+)/.exec(t) || [])[1], imgs: (t.match(/\/DCTDecode/g) || []).length}; }, l1.file_path);
+    ok(pdf.head.startsWith("%PDF-1.4") && pdf.count === "2" && pdf.imgs === 2, "ein PDF mit beiden Seiten in Reihenfolge", JSON.stringify(pdf));
+    await page.tap("#bkopen"); await sleep(1200); await closeSheets(page); await sleep(400);
+    /* the list: to do, the tabs */
+    ok(/84,50 € überweisen/.test(await txt(page, ".bk-todo")) && /in 5 Tagen fällig/.test(await txt(page, ".bk-todo")), "Zu erledigen: 84,50 € überweisen, in 5 Tagen", await txt(page, ".bk-todo")); await page.shot("brief-liste");
+    await page.tap('[data-tb="folders"]'); await sleep(300); ok(/Krankenkasse & Gesundheit/.test(await txt(page, "#bkbody")), "Ordneransicht zeigt den Ordner");
+    await page.tap('[data-tb="labels"]'); await sleep(300); ok(/Beitrag/.test(await txt(page, "#bkbody")), "Labels zeigen die Schlagwörter"); await page.tap('[data-tb="new"]'); await sleep(300);
+    /* a second letter from the gallery: the folder is there now, no second one */
+    const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+    const fc = page.waitForEvent("filechooser", {timeout: 5000}).catch(() => null); await page.tap("#bkgal2"); const ch = await fc;
+    ok(!!ch && await page.evaluate(() => { const i = document.getElementById("bkfile"); return !!i && i.multiple && !i.hasAttribute("capture"); }), "Galerie-Knopf: mehrere Bilder wählbar");
+    if (ch) await ch.setFiles([{name: "s1.png", mimeType: "image/png", buffer: png}]); await page.waitForSelector(".bk-file .bk-ok", {timeout: 20000}).catch(() => {});
+    L1 = await L.table("mail_letters"); ok(L1.length === 2 && (await L.table("mail_folders")).filter(f => f.path === "Krankenkasse & Gesundheit/hkk").length === 1, "zweiter Brief aus der Galerie, im selben Ordner", JSON.stringify(L1.map(l => l.folder)));
+    await page.locator(".bk-file [data-x]").tap(); await sleep(300); await page.shot("brief-nach-galerie");
+    ok(await page.evaluate(() => App.route === "brief" && !!document.querySelector("#bkq")), "zurück im Briefkasten", await page.evaluate(() => App.route + " " + document.querySelectorAll(".kc-ov-full").length));
+    if (!(await has(page, "#bkq"))){ await page.evaluate(() => { document.querySelectorAll(".kc-ov-full").forEach(e => e.remove()); App.go("brief"); }); await sleep(1500); }
+    /* search: words at once, meaning with Enter (with an answer) */
+    await page.fill("#bkq", "hkk"); await sleep(300); ok((await page.locator("#bkbody .bk-li").count()) === 2, "Suche nach Wörtern: beide hkk-Briefe sofort");
+    await page.press("#bkq", "Enter"); await page.waitForSelector(".bk-ans p", {timeout: 10000}).catch(() => {});
+    ok(/84,50/.test(await txt(page, ".bk-ans")), "Frage mit Enter: Antwort aus den Briefen", await txt(page, ".bk-ans")); await page.shot("brief-suche");
+    await page.tap("#bkclr"); await sleep(300);
+    /* ticked off: no more reminders */
+    await page.locator(".bk-todo [data-tick]").first().tap(); await sleep(900);
+    ok((await L.table("mail_letters")).filter(l => l.task_done).length === 1, "abgehakt: als erledigt gespeichert");
+    /* open one and hand it to Mila */
+    await page.locator("#bkbody .bk-li").first().tap(); await sleep(700);
+    ok(/Brief vom/.test(await txt(page, ".dsheet")) && /fotografiert/.test(await txt(page, ".dsheet")), "Brief öffnen: Briefdatum und wann fotografiert", (await txt(page, ".dsheet")).slice(0, 200)); await page.shot("brief-detail");
+    await page.tap("#bkgive"); await sleep(500); await page.locator(".dsheet [data-g]").filter({hasText: "Mila"}).first().tap(); await sleep(1000);
+    const L2 = await L.table("mail_letters"); ok(L2.filter(l => l.user_id === ID.mila).length === 1 && L2.filter(l => l.user_id === ID.tester).length === 1, "an Mila weitergegeben: der Brief gehört jetzt ihr", JSON.stringify(L2.map(l => l.user_id === ID.mila ? "mila" : "tester")));
+    await clean(page, "Briefkasten"); await page.context().close();
+    const m1 = await L.open(browser, "mila"); await sleep(3500);
+    ok(await has(m1, '#tabbar [data-t="brief"]'), "Mila hat jetzt einen Brief, also auch den Briefkasten");
+    await m1.goto(L.BASE + "/#brief"); await sleep(2000); ok(/hkk/.test(await txt(m1, "#bkbody")), "Mila sieht den Brief");
+    await clean(m1, "Briefkasten (Mila)"); await m1.context().close();
+    await fetch(L.BASE + "/__fake/admin?u=" + ID.tester + "&on=0");
+  },
+
   /* ---------- Benachrichtigungen einstellen (Wunsch von Nat): ankreuzen, gilt für alle Geräte, Pflicht-Arten nicht abschaltbar ---------- */
   async benachrichtigung(browser){
     const page = await L.open(browser, "tester", {route: "#settings"}); await sleep(1200);
