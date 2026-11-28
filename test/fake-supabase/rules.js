@@ -181,8 +181,11 @@ module.exports = db => {
     mail_allowed: u => mailAllowed(u),
     mail_search(u, {q, n}){ const v = vec(q); if (!u || !v) return []; const cos = (a, b) => { let s = 0, x = 0, y = 0; for (let i = 0; i < a.length; i++){ s += a[i] * (b[i] || 0); x += a[i] * a[i]; y += (b[i] || 0) * (b[i] || 0); } return s / (Math.sqrt(x * y) || 1); };
       return R.mail_letters.filter(l => l.user_id === u && l.emb).map(l => ({id: l.id, score: cos(v, vec(l.emb) || [])})).sort((a, b) => b.score - a.score).slice(0, Math.min(Math.max(n || 8, 1), 30)); },
+    /* gelesen: der Push „Neuer Brief erfasst“ (die Attrappe merkt ihn sich nur, für die Tests) */
+    mail_read_done(u, {p_ids, p_failed}){ const L = R.mail_letters.filter(l => (p_ids || []).includes(l.id) && l.user_id === u); if (!u || !L.length) return 0;
+      (global.__mailPush = global.__mailPush || []).push({to: u, failed: !!p_failed, title: p_failed ? "Brief gespeichert, aber nicht gelesen" : L.length === 1 ? "Neuer Brief erfasst" : L.length + " neue Briefe erfasst", body: L.map(l => l.title).join(" · ")}); return L.length; },
     mail_give(u, {p_id, p_to}){ const l = R.mail_letters.find(x => x.id === p_id && x.user_id === u); if (!l) return "not_found"; if (!p_to || p_to === u) return "invalid"; if (!friends(u, p_to)) return "not_friends";
-      l.user_id = p_to; l.remind_stage = 0; if (!R.mail_folders.some(f => f.user_id === p_to && f.path === l.folder)) R.mail_folders.push({user_id: p_to, path: l.folder, emoji: "📁", about: null, created_at: db.now()}); return "ok"; },
+      l.user_id = p_to; l.remind_stage = 0; if (!R.mail_folders.some(f => f.user_id === p_to && f.path === l.folder)) R.mail_folders.push({user_id: p_to, path: l.folder, emoji: null, icon: null, about: null, created_at: db.now()}); return "ok"; },
     /* public.kcal_foods_lookup: reads the checked foods by name, never writes */
     kcal_foods_lookup(u, {names}){ if (!u) raise("Bitte anmelden"); if (!Array.isArray(names) || names.length > 40) return [];
       const key = t => String(t || "").replace(/\(.*?\)/g, " ").toLowerCase().replace(/[äöüßéèêàáâíóúñç]/g, ch => "aouseeeaaaiounc"["äöüßéèêàáâíóúñç".indexOf(ch)]).replace(/[^a-z0-9]+/g, " ").trim().slice(0, 60);

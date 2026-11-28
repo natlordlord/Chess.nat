@@ -27,8 +27,8 @@ chess_messages|id|id:int8:!:@identity ; from_id:uuid:!:@uid ; to_id:uuid:!: ; bo
 chess_news|id|id:int8:!:@identity ; title:text:!: ; body:text:!: ; created_at:timestamptz:!:@now ; pushed_at:timestamptz:?: ; pushed_count:int4:?: ; audio_url:text:?: ; rev:int4:!:0 ; sort_at:timestamptz:!:@now ; video_url:text:?:
 chess_players|id|id:uuid:!: ; name:text:!: ; name_lc:text:?:@generated ; rating:int4:?: ; last_seen:timestamptz:!:@now ; created_at:timestamptz:!:@now ; avatar:jsonb:?: ; trophies:int4:!:0 ; handle:text:?: ; ratings:jsonb:?: ; flame:int4:!:0 ; flame_day:date:?: ; handle_changes:int4:!:0 ; active_at:timestamptz:?: ; referred_by:uuid:?:
 mail_access|user_id|user_id:uuid:!: ; granted_by:uuid:?: ; created_at:timestamptz:!:@now
-mail_letters|id|id:uuid:!:@uuid ; user_id:uuid:!:@uid ; scanned_by:uuid:?:@uid ; created_at:timestamptz:!:@now ; letter_date:date:?: ; sender:text:?: ; recipient:text:?: ; kind:text:?: ; title:text:!:'Brief' ; summary:text:?: ; folder:text:!:'Sonstiges' ; labels:_text:!:{} ; amount:numeric:?: ; currency:text:?: ; due_date:date:?: ; action:text:?: ; reference:text:?: ; iban:text:?: ; task_done:bool:!:false ; remind_stage:int4:!:0 ; pages:int4:!:1 ; file_path:text:?: ; thumb:text:?: ; body:text:?: ; emb:text:?: ; emb_model:text:?: ; ai:jsonb:?: ; updated_at:timestamptz:!:@now
-mail_folders|user_id,path|user_id:uuid:!:@uid ; path:text:!: ; emoji:text:?: ; about:text:?: ; created_at:timestamptz:!:@now
+mail_letters|id|id:uuid:!:@uuid ; user_id:uuid:!:@uid ; scanned_by:uuid:?:@uid ; created_at:timestamptz:!:@now ; letter_date:date:?: ; sender:text:?: ; recipient:text:?: ; kind:text:?: ; title:text:!:'Brief' ; summary:text:?: ; folder:text:!:'Sonstiges' ; labels:_text:!:{} ; amount:numeric:?: ; currency:text:?: ; due_date:date:?: ; action:text:?: ; reference:text:?: ; iban:text:?: ; task_done:bool:!:false ; remind_stage:int4:!:0 ; pages:int4:!:1 ; file_path:text:?: ; thumb:text:?: ; body:text:?: ; emb:text:?: ; emb_model:text:?: ; ai:jsonb:?: ; updated_at:timestamptz:!:@now ; state:text:!:'done'
+mail_folders|user_id,path|user_id:uuid:!:@uid ; path:text:!: ; emoji:text:?: ; icon:text:?: ; about:text:?: ; created_at:timestamptz:!:@now
 chess_notify|user_id|user_id:uuid:!:@uid ; prefs:jsonb:!:{} ; updated_at:timestamptz:!:@now
 chess_push|endpoint|endpoint:text:!: ; user_id:uuid:!:@uid ; p256dh:text:!: ; auth:text:!: ; tz:int4:!:0 ; hour:int4:!:18 ; prefs:jsonb:!:{"hearts": true, "remind": true, "friends": true, "invites": true, "messages": true} ; created_at:timestamptz:!:@now ; last_remind:date:?:
 chess_queue|user_id|user_id:uuid:!: ; tc:text:!: ; cat:text:!: ; r:float8:!: ; joined_at:timestamptz:!:@now ; seen_at:timestamptz:!:@now ; match_id:uuid:?:
@@ -80,7 +80,7 @@ const RPCS = {
   tipp_join: ["p_code"], tipp_leave: ["p_id"], tipp_lines: ["p_event", "p_final"], tipp_live: ["p_event", "p_title"], tipp_notify: ["p_event", "p_title", "p_body"],
   tipp_pick: ["p_event", "p_h?", "p_a?", "p_w?"], tipp_place: ["p_event", "p_market", "p_pick", "p_stake", "p_score?"], tipp_remind: ["p_event", "p_title", "p_body"],
   tipp_settle: ["p_event", "p_res"], tipp_result: ["p_event", "p_w"], tipp_table: [], tipp_alert: ["p_title", "p_body"], tipp_is_w: ["p_sport"],
-  mail_allowed: [], mail_search: ["q", "n?"], mail_give: ["p_id", "p_to"], home_can: ["g"], home_owns: ["g"], home_answer: ["p_task", "p_yes"], home_done: ["p_task"],
+  mail_allowed: [], mail_search: ["q", "n?"], mail_give: ["p_id", "p_to"], mail_read_done: ["p_ids", "p_failed?"], home_can: ["g"], home_owns: ["g"], home_answer: ["p_task", "p_yes"], home_done: ["p_task"],
   home_tick: [] /* not callable in the real database (there a trigger and a cron job do this); the tests use it to let time pass */
 };
 

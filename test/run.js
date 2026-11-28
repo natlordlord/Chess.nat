@@ -1535,52 +1535,115 @@ const PARTS = {
       return {q: q && q.map(p => [Math.round(p.x), Math.round(p.y)]), w: o && o.width, h: o && o.height}; });
     const near = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]) < 30;
     ok(det.q && [[420, 180], [1180, 260], [1120, 1100], [360, 1020]].every((p, i) => near(p, det.q[i])) && det.h > det.w, "Brief-Erkennung: schief liegendes Blatt gefunden, alle vier Ecken, gerade ausgeschnitten", JSON.stringify(det));
-    /* scanning with the camera in the app (the test's camera shows a test picture, no letter): two pages by hand, then Fertig */
+    /* like a scanner: yellowish paper with a shadow over one half turns white and even, the writing stays dark */
+    const sc = await page.evaluate(async () => { const c = document.createElement("canvas"); c.width = 900; c.height = 1200; const x = c.getContext("2d");
+      const g = x.createLinearGradient(0, 0, 900, 0); g.addColorStop(0, "#d9cba2"); g.addColorStop(1, "#8f8466"); x.fillStyle = g; x.fillRect(0, 0, 900, 1200);
+      x.fillStyle = "#2a2620"; for (let i = 0; i < 20; i++) x.fillRect(80, 100 + i * 50, 740, 8);
+      const px = (cc, X, Y) => [...cc.getContext("2d").getImageData(X, Y, 1, 1).data].slice(0, 3);
+      const before = [px(c, 60, 60), px(c, 840, 60)], cv = (await Brief._t.loadCv()).cv, o = Brief._t.enhance(cv, c, false);
+      return {before, light: px(o, 60, 60), shade: px(o, 840, 60), ink: px(o, 400, 102)}; });
+    const white = p => p.every(v => v > 232) && Math.max(...p) - Math.min(...p) < 12;
+    ok(white(sc.light) && white(sc.shade) && sc.ink.every(v => v < 90), "Bild wie gescannt: Papier weiß ohne Gelbstich und Schatten, Schrift dunkel", JSON.stringify(sc));
+    /* scanning with the camera (the test camera shows a test picture): two pages, „Nächster Brief“, one page, Fertig. Nobody waits. */
     await page.tap("#bkscan"); await sleep(800);
     ok(await has(page, ".bk-scan #bkhow:not([hidden])"), "beim ersten Mal: kleine Anleitung mit Film"); await page.shot("brief-anleitung");
     await page.tap("#bkgo"); await sleep(2500);
     ok(await page.evaluate(() => { const v = document.querySelector(".bk-vid"); return !!v && v.videoWidth > 0; }), "die Kamera läuft im App-Fenster");
+    ok(!(await has(page, "#bknext:not([hidden])")), "ohne Seite noch kein „Nächster Brief“");
     await page.tap("#bkshut"); await sleep(1500); await page.tap("#bkshut"); await sleep(1500);
-    ok(/2/.test(await txt(page, "#bkstack")), "zwei Seiten aufgenommen", await txt(page, "#bkstack")); await page.shot("brief-kamera");
-    await page.tap("#bkdone"); await page.waitForSelector(".bk-file .bk-ok", {timeout: 20000}).catch(() => {});
-    const res = await txt(page, ".bk-file"); await page.shot("brief-abgelegt");
-    ok(/hkk Zahlungserinnerung November/.test(res) && /hkk/.test(res) && /84,50/.test(res) && /erinnere dich/.test(res), "gelesen und abgelegt: Titel, Ordner, Frist mit Erinnerung", res.slice(0, 300));
-    let L1 = await L.table("mail_letters"); const l1 = L1[0] || {};
-    ok(L1.length === 1 && l1.user_id === ID.tester && l1.pages === 2 && l1.folder === "Krankenkasse & Gesundheit/hkk" && l1.amount === 84.5 && l1.due_date && l1.emb && /\.pdf$/.test(l1.file_path || "") && (l1.labels || []).includes("hkk"), "in der Datenbank: 2 Seiten, Ordner, Betrag, Frist, Schlagwörter, Suchvektor, PDF", JSON.stringify(L1.map(l => [l.pages, l.folder, l.amount, l.due_date, !!l.emb, l.file_path])));
-    ok((await L.table("mail_folders")).some(f => f.path === "Krankenkasse & Gesundheit/hkk" && f.user_id === ID.tester), "den Ordner hat die KI angelegt");
-    const pdf = await page.evaluate(async p => { const {data} = await ChessSite.sb.storage.from("briefe").download(p); const t = await data.text(); return {head: t.includes("%PDF-1.4") ? "%PDF-1.4" : t.slice(0, 8), count: (/\/Count (\d+)/.exec(t) || [])[1], imgs: (t.match(/\/DCTDecode/g) || []).length}; }, l1.file_path);
+    ok(/2/.test(await txt(page, "#bkstack")) && await has(page, "#bknext:not([hidden])"), "zwei Seiten aufgenommen, „Nächster Brief“ ist da", await txt(page, "#bkstack")); await page.shot("brief-kamera");
+    await page.tap("#bknext"); await sleep(900);
+    ok(await has(page, ".bk-scan") && /unterwegs/.test(await txt(page, "#bkhint")), "Nächster Brief: Kamera bleibt an, Brief 1 ist unterwegs", await txt(page, "#bkhint"));
+    await page.tap("#bkshut"); await sleep(1500); await page.shot("brief-kamera-2");
+    const t0 = Date.now(); await page.tap("#bkdone"); await sleep(300);
+    ok(!(await has(page, ".bk-scan")) && !(await has(page, ".kc-ov-full")) && Date.now() - t0 < 2000, "Fertig: sofort zurück im Briefkasten, kein Warten");
+    await page.waitForSelector(".bk-note", {timeout: 15000}).catch(() => {}); const nt = await txt(page, ".bk-note"); await page.shot("brief-erfasst");
+    ok(/Neue[rn]? Brief/.test(nt) && /hkk/.test(nt), "oben kommt „Neuer Brief erfasst“ mit dem Namen", nt);
+    await page.waitForFunction(() => Brief.letters.length >= 2 && Brief.letters.every(l => l.state === "done"), null, {timeout: 15000}).catch(() => {});
+    let L1 = await L.table("mail_letters");
+    ok(L1.length === 2 && L1.every(l => l.state === "done" && l.user_id === ID.tester && l.folder === "Krankenkasse & Gesundheit/hkk" && l.amount === 84.5 && l.emb && (l.ai || {}).v === 2) && L1.map(l => l.pages).sort().join() === "1,2",
+      "zwei Briefe gelesen und abgelegt (2 Seiten und 1 Seite), mit Betrag, Ordner, Suchvektor", JSON.stringify(L1.map(l => [l.pages, l.state, l.folder, l.amount, !!l.emb])));
+    ok((await L.table("mail_folders")).some(f => f.path === "Krankenkasse & Gesundheit/hkk" && f.icon === "gesundheit"), "den Ordner hat die KI angelegt, mit eigenem Icon (kein Emoji)");
+    let log = await (await fetch(L.BASE + "/__fake/brief-log")).json();
+    ok(log.read.slice().sort().join() === "1,2" && log.push.filter(p => !p.failed).length === 2, "jeder Brief einmal gelesen (alle Seiten an die KI), je ein Push „Neuer Brief erfasst“", JSON.stringify({read: log.read, push: log.push}));
+    const l2 = L1.find(l => l.pages === 2) || {};
+    const pdf = await page.evaluate(async p => { const {data} = await ChessSite.sb.storage.from("briefe").download(p); const t = await data.text(); return {head: t.includes("%PDF-1.4") ? "%PDF-1.4" : t.slice(0, 8), count: (/\/Count (\d+)/.exec(t) || [])[1], imgs: (t.match(/\/DCTDecode/g) || []).length}; }, l2.file_path);
     ok(pdf.head.startsWith("%PDF-1.4") && pdf.count === "2" && pdf.imgs === 2, "ein PDF mit beiden Seiten in Reihenfolge", JSON.stringify(pdf));
-    await page.tap("#bkopen"); await sleep(1200); await closeSheets(page); await sleep(400);
-    /* the list: to do, the tabs */
+    ok(await page.evaluate(() => Brief.letters.every(l => Brief._t.thumbW(l.thumb) >= 330)), "Vorschaubilder scharf (statt 230 jetzt mindestens 330 Pixel breit)", await page.evaluate(() => Brief.letters.map(l => Brief._t.thumbW(l.thumb)).join()));
+    await page.locator(".bk-note").click().catch(() => {}); await sleep(900); await closeSheets(page); await sleep(300);
+    /* the list: to do, the tabs, own icons instead of emojis */
     ok(/84,50 € überweisen/.test(await txt(page, ".bk-todo")) && /in 5 Tagen fällig/.test(await txt(page, ".bk-todo")), "Zu erledigen: 84,50 € überweisen, in 5 Tagen", await txt(page, ".bk-todo")); await page.shot("brief-liste");
-    await page.tap('[data-tb="folders"]'); await sleep(300); ok(/Krankenkasse & Gesundheit/.test(await txt(page, "#bkbody")), "Ordneransicht zeigt den Ordner");
+    await page.tap('[data-tb="folders"]'); await sleep(300); ok(/Krankenkasse & Gesundheit/.test(await txt(page, "#bkbody")) && await has(page, "#bkbody .bk-fh .bk-ic svg"), "Ordneransicht zeigt den Ordner mit Icon"); await page.shot("brief-ordner");
     await page.tap('[data-tb="labels"]'); await sleep(300); ok(/Beitrag/.test(await txt(page, "#bkbody")), "Labels zeigen die Schlagwörter"); await page.tap('[data-tb="new"]'); await sleep(300);
-    /* a second letter from the gallery: the folder is there now, no second one */
-    const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
-    const fc = page.waitForEvent("filechooser", {timeout: 5000}).catch(() => null); await page.tap("#bkgal2"); const ch = await fc;
+    const emo = await page.evaluate(() => (document.querySelector("#main").innerText.match(/\p{Extended_Pictographic}/gu) || []).join(""));
+    ok(!emo, "keine Emojis im Briefkasten", emo);
+    /* four photos from the gallery in one go, but two letters: the server separates them, each with its own name and PDF */
+    /* a photo of a page: white paper with lines of writing on a table */
+    const png = Buffer.from((await page.evaluate(() => { const c = document.createElement("canvas"); c.width = 900; c.height = 1200; const x = c.getContext("2d"); x.fillStyle = "#6b4f33"; x.fillRect(0, 0, 900, 1200);
+      x.fillStyle = "#f4f1ea"; x.fillRect(90, 80, 720, 1020); x.fillStyle = "#333"; for (let i = 0; i < 16; i++) x.fillRect(150, 160 + i * 55, 560 - (i % 3) * 90, 9); return c.toDataURL("image/png"); })).split(",")[1], "base64");
+    let fc = page.waitForEvent("filechooser", {timeout: 5000}).catch(() => null); await page.tap("#bkgal2"); let ch = await fc;
     ok(!!ch && await page.evaluate(() => { const i = document.getElementById("bkfile"); return !!i && i.multiple && !i.hasAttribute("capture"); }), "Galerie-Knopf: mehrere Bilder wählbar");
-    if (ch) await ch.setFiles([{name: "s1.png", mimeType: "image/png", buffer: png}]); await page.waitForSelector(".bk-file .bk-ok", {timeout: 20000}).catch(() => {});
-    L1 = await L.table("mail_letters"); ok(L1.length === 2 && (await L.table("mail_folders")).filter(f => f.path === "Krankenkasse & Gesundheit/hkk").length === 1, "zweiter Brief aus der Galerie, im selben Ordner", JSON.stringify(L1.map(l => l.folder)));
-    await page.locator(".bk-file [data-x]").tap(); await sleep(300); await page.shot("brief-nach-galerie");
-    ok(await page.evaluate(() => App.route === "brief" && !!document.querySelector("#bkq")), "zurück im Briefkasten", await page.evaluate(() => App.route + " " + document.querySelectorAll(".kc-ov-full").length));
-    if (!(await has(page, "#bkq"))){ await page.evaluate(() => { document.querySelectorAll(".kc-ov-full").forEach(e => e.remove()); App.go("brief"); }); await sleep(1500); }
+    if (ch) await ch.setFiles([1, 2, 3, 4].map(i => ({name: "s" + i + ".png", mimeType: "image/png", buffer: png})));
+    await page.waitForFunction(() => Brief.letters.length >= 4 && Brief.letters.every(l => l.state === "done"), null, {timeout: 20000}).catch(() => {}); await sleep(600);
+    const nt2 = await txt(page, ".bk-note"); await page.shot("brief-getrennt");
+    L1 = await L.table("mail_letters"); log = await (await fetch(L.BASE + "/__fake/brief-log")).json();
+    const fa = L1.find(l => l.title === "Einkommensteuerbescheid 2025"), hk = L1.filter(l => l.title === "hkk Zahlungserinnerung November" && l.created_at === (fa || {}).created_at)[0];
+    ok(L1.length === 4 && fa && hk && fa.pages === 2 && hk.pages === 2 && fa.file_path !== hk.file_path && fa.folder === "Steuern & Finanzamt/Finanzamt Freising", "vier Fotos, zwei Briefe: getrennt, jeder mit eigenem Namen, eigenem PDF und Ordner", JSON.stringify(L1.map(l => [l.title, l.pages, l.folder])));
+    ok(/2 neue Briefe erfasst/.test(nt2) && /Einkommensteuerbescheid/.test(nt2), "oben: „2 neue Briefe erfasst“ mit beiden Namen", nt2);
+    ok(log.read.includes(4) && log.deleted.length === 1 && !log.files.includes(log.deleted[0]), "alle vier Fotos an die KI, das alte gemeinsame PDF ist weg", JSON.stringify(log));
+    const pf = await page.evaluate(async p => { const {data} = await ChessSite.sb.storage.from("briefe").download(p); return (/\/Count (\d+)/.exec(await data.text()) || [])[1]; }, fa && fa.file_path);
+    ok(pf === "2", "das PDF des Steuerbescheids hat seine zwei Seiten", pf);
+    ok((await L.table("mail_folders")).some(f => f.path === "Steuern & Finanzamt/Finanzamt Freising" && f.icon === "steuer"), "neuer Ordner fürs Finanzamt mit Steuer-Icon");
+    await page.waitForFunction(() => Brief.letters.every(l => Brief._t.thumbW(l.thumb) >= 330), null, {timeout: 10000}).catch(() => {});
+    ok(await page.evaluate(() => Brief.letters.every(l => Brief._t.thumbW(l.thumb) >= 330)), "auch der abgetrennte Brief hat eine scharfe Vorschau", await page.evaluate(() => Brief.letters.map(l => Brief._t.thumbW(l.thumb)).join()));
+    await page.evaluate(() => document.querySelectorAll(".bk-note").forEach(e => e.remove()));
+    /* the AI ran out of room in the middle of the text: the letter is still sorted (only the text is missing) */
+    await fetch(L.BASE + "/__fake/brief-cut?n=1");
+    fc = page.waitForEvent("filechooser", {timeout: 5000}).catch(() => null); await page.tap("#bkgal2"); ch = await fc; if (ch) await ch.setFiles([{name: "c.png", mimeType: "image/png", buffer: png}]);
+    await page.waitForFunction(() => Brief.letters.length >= 5 && Brief.letters.every(l => l.state === "done"), null, {timeout: 20000}).catch(() => {});
+    L1 = await L.table("mail_letters"); const cut = L1.find(l => (l.ai || {}).cut);
+    ok(cut && cut.state === "done" && cut.folder === "Krankenkasse & Gesundheit/hkk" && cut.amount === 84.5, "Antwort der KI abgeschnitten: Brief trotzdem gelesen und abgelegt", JSON.stringify(L1.map(l => [l.title, l.state, (l.ai || {}).cut])));
+    /* the app was closed while sending: the letter waits on the phone and goes out at the next start */
+    const jid = await page.evaluate(async () => { const c = document.createElement("canvas"); c.width = 600; c.height = 800; const x = c.getContext("2d"); x.fillStyle = "#fff"; x.fillRect(0, 0, 600, 800);
+      const url = c.toDataURL("image/jpeg", .8), id = crypto.randomUUID(); await Brief.Q.put({id, user: ChessSite.getSession().user.id, created_at: new Date().toISOString(), pages: 1, thumb: url, pdf: Brief._t.pdf([{url, w: 600, h: 800}])}); return id; });
+    await page.reload(); await sleep(3000); await page.goto(L.BASE + "/#brief"); await page.waitForFunction(id => (Brief.letters.find(l => l.id === id) || {}).state === "done", jid, {timeout: 20000}).catch(() => {});
+    ok(((await L.table("mail_letters", "id=eq." + jid))[0] || {}).state === "done" && !(await page.evaluate(() => Brief.Q.mine().then(j => j.length))), "App beim Hochladen geschlossen: beim nächsten Öffnen hochgeladen und gelesen");
+    /* letters photographed before (several pages, read the old way) are read once more and separated */
+    const oid = await page.evaluate(async () => { const pg = () => { const c = document.createElement("canvas"); c.width = 600; c.height = 800; const x = c.getContext("2d"); x.fillStyle = "#fff"; x.fillRect(0, 0, 600, 800); return {url: c.toDataURL("image/jpeg", .8), w: 600, h: 800}; };
+      const me = ChessSite.getSession().user.id, id = crypto.randomUUID(), path = me + "/" + id + ".pdf";
+      await ChessSite.sb.storage.from("briefe").upload(path, Brief._t.pdf([pg(), pg(), pg()]), {contentType: "application/pdf"});
+      const {error} = await ChessSite.sb.from("mail_letters").insert({id, user_id: me, scanned_by: me, created_at: "2026-11-28T17:00:00Z", pages: 3, file_path: path, title: "Brief vom 28.11.2026", folder: "Unsortiert", ai: {error: "bad json from google/gemini-2.5-flash"}});
+      return error ? "error " + error.message : id; });
+    await page.reload(); await sleep(3000); await page.goto(L.BASE + "/#brief"); await page.waitForFunction(() => Brief.letters.length >= 8 && Brief.letters.every(l => l.state === "done"), null, {timeout: 20000}).catch(() => {});
+    L1 = await L.table("mail_letters"); const parts = L1.filter(l => l.id === oid || ((l.ai || {}).split || {}).of === oid);
+    ok(parts.length === 2 && parts.every(l => l.state === "done" && l.folder !== "Unsortiert") && parts.map(l => l.pages).sort().join() === "1,2", "alter unsortierter Brief: neu gelesen, getrennt und einsortiert", JSON.stringify(parts.map(l => [l.title, l.pages, l.folder])));
+    await page.evaluate(() => document.querySelectorAll(".bk-note").forEach(e => e.remove()));
     /* search: words at once, meaning with Enter (with an answer) */
-    await page.fill("#bkq", "hkk"); await sleep(300); ok((await page.locator("#bkbody .bk-li").count()) === 2, "Suche nach Wörtern: beide hkk-Briefe sofort");
+    await page.fill("#bkq", "hkk"); await sleep(300); ok((await page.locator("#bkbody .bk-li").count()) >= 4, "Suche nach Wörtern: die hkk-Briefe sofort", await page.locator("#bkbody .bk-li").count());
     await page.press("#bkq", "Enter"); await page.waitForSelector(".bk-ans p", {timeout: 10000}).catch(() => {});
     ok(/84,50/.test(await txt(page, ".bk-ans")), "Frage mit Enter: Antwort aus den Briefen", await txt(page, ".bk-ans")); await page.shot("brief-suche");
     await page.tap("#bkclr"); await sleep(300);
     /* ticked off: no more reminders */
     await page.locator(".bk-todo [data-tick]").first().tap(); await sleep(900);
     ok((await L.table("mail_letters")).filter(l => l.task_done).length === 1, "abgehakt: als erledigt gespeichert");
-    /* open one and hand it to Mila */
-    await page.locator("#bkbody .bk-li").first().tap(); await sleep(700);
-    ok(/Brief vom/.test(await txt(page, ".dsheet")) && /fotografiert/.test(await txt(page, ".dsheet")), "Brief öffnen: Briefdatum und wann fotografiert", (await txt(page, ".dsheet")).slice(0, 200)); await page.shot("brief-detail");
+    /* open one: the letter itself in its own view (all pages, zoom), not a link that does nothing */
+    await page.evaluate(id => { App.go("brief", {id}); }, fa.id); await sleep(1200);
+    ok(/Brief vom/.test(await txt(page, ".dsheet")) && /fotografiert/.test(await txt(page, ".dsheet")) && await has(page, ".dsheet .bk-st .bk-ic svg"), "Brief öffnen: Briefdatum, wann fotografiert, Icon statt Emoji", (await txt(page, ".dsheet")).slice(0, 200));
+    ok(await page.evaluate(() => (document.querySelector("#bkbig") || {}).src.startsWith("blob:")), "oben die scharfe erste Seite statt der kleinen Vorschau"); await page.shot("brief-detail");
+    await page.tap("#bkpdf"); await page.waitForSelector(".bk-view [data-pg]", {timeout: 8000}).catch(() => {}); await sleep(400);
+    ok((await page.locator(".bk-view [data-pg]").count()) === 2 && /Seite 1 von 2/.test(await txt(page, "#bkvn")), "Ansehen: beide Seiten in der App, mit Seitenzahl", await txt(page, "#bkvn")); await page.shot("brief-ansicht");
+    await page.locator("#bkvsc").dblclick({position: {x: 150, y: 200}}); await sleep(300);
+    ok(await page.evaluate(() => parseFloat(document.querySelector("#bkvpg").style.width) > 200), "Doppeltippen zoomt hinein", await page.evaluate(() => document.querySelector("#bkvpg").style.width));
+    await page.locator(".bk-view [data-x]").tap(); await sleep(300); ok(!(await has(page, ".bk-view")), "Ansicht schließt");
+    ok(await has(page, ".dsheet #bkgive"), "danach ist der Brief noch offen", await page.evaluate(() => App.route + " · " + document.querySelectorAll(".dsheet").length + " Karten · " + location.hash + " · " + [...document.querySelectorAll(".dsheet")].map(d => d.innerText.slice(0, 300).replace(/\s+/g, " ")).join(" | ") + " · Freunde " + (typeof Social !== "undefined" && Social.data && Social.data.friends ? Social.data.friends.length : "?")));
+    if (!(await has(page, ".dsheet #bkgive"))){ await page.evaluate(id => Brief._t.sheet && Brief._t.sheet(id), fa.id); await sleep(800); }
+    /* hand one to Mila */
     await page.tap("#bkgive"); await sleep(500); await page.locator(".dsheet [data-g]").filter({hasText: "Mila"}).first().tap(); await sleep(1000);
-    const L2 = await L.table("mail_letters"); ok(L2.filter(l => l.user_id === ID.mila).length === 1 && L2.filter(l => l.user_id === ID.tester).length === 1, "an Mila weitergegeben: der Brief gehört jetzt ihr", JSON.stringify(L2.map(l => l.user_id === ID.mila ? "mila" : "tester")));
+    const L2 = await L.table("mail_letters"); ok(L2.filter(l => l.user_id === ID.mila).length === 1 && L2.filter(l => l.user_id === ID.tester).length === L2.length - 1, "an Mila weitergegeben: der Brief gehört jetzt ihr", JSON.stringify(L2.map(l => l.user_id === ID.mila ? "mila" : "tester")));
     await clean(page, "Briefkasten"); await page.context().close();
     const m1 = await L.open(browser, "mila"); await sleep(3500);
     ok(await has(m1, '#tabbar [data-t="brief"]'), "Mila hat jetzt einen Brief, also auch den Briefkasten");
-    await m1.goto(L.BASE + "/#brief"); await sleep(2000); ok(/hkk/.test(await txt(m1, "#bkbody")), "Mila sieht den Brief");
+    await m1.goto(L.BASE + "/#brief"); await sleep(2000); ok(/Einkommensteuerbescheid/.test(await txt(m1, "#bkbody")), "Mila sieht den Brief");
     await clean(m1, "Briefkasten (Mila)"); await m1.context().close();
     await fetch(L.BASE + "/__fake/admin?u=" + ID.tester + "&on=0");
   },
