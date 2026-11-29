@@ -189,6 +189,12 @@ const PARTS = {
     await page.waitForFunction(() => /open king/.test((document.querySelector(".overlay .end-an") || {}).innerText || ""), null, {timeout: 20000}).catch(() => {});
     const sent = (global.__coachSum || [])[s0] || "";
     ok(/Decided by the open king/.test(await txt(page, ".overlay .end-an")) && /move 6, you played Be3 \((mistake|miss|blunder)\), better was Nxg5/.test(sent), "Coach Nat sagt, woran es lag (mit den Schlüsselmomenten)", sent.slice(-600));
+    /* Nat, Nov 2026: the coach said "you lost your queen on d1 to the bishop on c4" – it only had the move names. Now every key moment comes with what really happened on the board */
+    ok(/move 6, you played Be3[^\n]*\n   on the board: you: bishop c1→e3/.test(sent) && /better was: you: knight f3→g5, takes the pawn on g5/.test(sent) && /their best answer would have been: they: /.test(sent) && /At the end: material [+-]?\d+ for you/.test(sent), "Coach Nat bekommt zu jedem Schlüsselmoment, was wirklich auf dem Brett passiert ist (schlagen, Material) – und darf nichts anderes erfinden", sent.slice(-900));
+    /* accuracy like Lichess: one blunder among good moves pulls it down hard; same moves without the blunder stay high */
+    const ac = await page.evaluate(() => { const wp = new Array(21).fill(50), col = Array.from({length: 20}, (_, i) => i % 2 ? "b" : "w");
+      const l1 = col.map((c, i) => c === "w" && i === 8 ? 40 : 1), a1 = accuracyGame(wp, l1, col), old = accuracyFrom(l1.filter((_, i) => col[i] === "w")); return {neu: a1.w, alt: old, b: a1.b}; });
+    ok(ac.neu < ac.alt - 3 && ac.neu < 78 && ac.b > 90, `Genauigkeit wie bei Lichess: ein grober Patzer unter 10 Zügen drückt sie stärker (${ac.neu.toFixed(1)} statt bisher ${ac.alt.toFixed(1)}), ohne Patzer bleibt sie hoch (${ac.b.toFixed(1)})`, JSON.stringify(ac));
     await page.evaluate(() => { document.querySelectorAll(".lvup, .ntf").forEach(n => n.remove()); [...document.body.children].forEach(n => { if (getComputedStyle(n).position === "fixed" && !n.querySelector(".overlay") && !n.matches("nav,.tabbar,#app,main")) n.remove(); }); }); await page.shot("endbildschirm");
     ok(await page.evaluate(p => !!(Views.review.cache && Views.review.cache[p]), pgn), "die Analyse liegt schon für das Review bereit");
     await clean(page, "Spielende"); await page.context().close();
