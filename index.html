@@ -2937,7 +2937,7 @@ h1.h-title{letter-spacing:-.02em}
 <script src="config.js"></script>
 <script src="platform.js"></script>
 <script>
-const CHESSNAT_BUILD = "1795964765";
+const CHESSNAT_BUILD = "1795975539";
 /* ===== Languages: English is built in; German comes as a dictionary (data/i18n_de.json).
    Every text the app shows is translated the moment it lands on the page: exact sentences by lookup,
    sentences with names or numbers in them by pattern ("{0} won" → "{0} hat gewonnen").
@@ -6755,6 +6755,22 @@ const CLS = {
 };
 const CLS_ORDER = ["brilliant","great","best","excellent","good","book","inaccuracy","mistake","miss","blunder"];
 const winPct = cp => 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * clamp(cp, -1500, 1500))) - 1);
+/* accuracy like Lichess (Nat, Nov 2026: "80 % with two blunders can't be right"): every move gets its own accuracy from the
+   drop in winning chances; the game's accuracy is the average of a mean weighted by how sharp the position was and the
+   harmonic mean, so one blunder pulls it down hard instead of disappearing in the average.
+   wpW: White's winning chances for every position of the game, loss: the drop for every move (mover's view). */
+function accuracyGame(wpW, loss, color){
+  const n = loss.length; if (!n) return {w: 100, b: 100};
+  const ws = clamp(Math.floor(n / 10), 2, 8), win = wpW.slice(0, ws), wins = [];
+  for (let k = 0; k < ws - 2; k++) wins.push(win); for (let k = 0; k + ws <= wpW.length; k++) wins.push(wpW.slice(k, k + ws));
+  const sd = a => { const m = a.reduce((p, q) => p + q, 0) / a.length; return Math.sqrt(a.reduce((p, q) => p + (q - m) * (q - m), 0) / a.length); };
+  const out = {};
+  ["w", "b"].forEach(c => { let sw = 0, sa = 0, inv = 0, k = 0;
+    loss.forEach((l, i) => { if (color[i] !== c) return; const a = clamp(103.1668 * Math.exp(-0.04354 * l) - 3.1669 + 1, 0, 100), wt = clamp(sd(wins[i] || win), 0.5, 12);
+      sw += wt; sa += a * wt; inv += 1 / Math.max(a, 0.5); k++; });
+    out[c] = k ? clamp((sa / sw + k / inv) / 2, 0, 100) : 100; });
+  return out;
+}
 const accuracyFrom = losses => { if (!losses.length) return 100; const avg = losses.reduce((a, b) => a + b, 0) / losses.length; return clamp(103.1668 * Math.exp(-0.04354 * avg) - 3.1669, 0, 100); };
 function fmtEval(v){ if (Math.abs(v) >= 9000){ const n = 10000 - Math.abs(v); return (v > 0 ? "M" : "-M") + n; } return (v > 0 ? "+" : "") + (v / 100).toFixed(1); }
 function pieceValueAt(fen, sq){ const t = new Chess(fen); const p = t.get(sq); return p ? PV[p.type] : 0; }
@@ -6824,7 +6840,7 @@ Views.review = {
     this.saveSummary(); this.go(A.ply);
   },
   classify(){
-    const A = this.A; const losses = {w: [], b: []}; const counts = {w: {}, b: {}};
+    const A = this.A; const losses = {w: [], b: []}; const counts = {w: {}, b: {}}; const all = [];
     A.moves.forEach((m, i) => {
       const side = m.color, sg = side === "w" ? 1 : -1;
       const best = A.lines[i] && A.lines[i].best; const uci = m.from + m.to + (m.promotion || "");
@@ -6833,7 +6849,7 @@ Views.review = {
       if (hit < 0 && Math.abs(A.evals[i + 1]) >= 9000) after = A.evals[i + 1] * sg;
       const wpB = winPct(before), wpA = winPct(after); let loss = Math.max(0, wpB - wpA);
       if (uci === best) loss = 0;
-      losses[side].push(loss);
+      losses[side].push(loss); all.push(loss);
       let c;
       if (uci === best || loss < 1) c = "best";
       else if (loss < 2.5) c = "excellent";
@@ -6856,7 +6872,9 @@ Views.review = {
       if (i > 0 && (c === "inaccuracy" || c === "mistake" || c === "blunder")){ const prev = A.cls[i - 1]; if (prev && (prev === "mistake" || prev === "blunder") && loss >= 10 && wpB >= 65) c = "miss"; }
       A.cls[i] = c; counts[side][c] = (counts[side][c] || 0) + 1;
     });
-    A.sum = {accW: Math.round(accuracyFrom(losses.w) * 10) / 10, accB: Math.round(accuracyFrom(losses.b) * 10) / 10, counts};
+    /* the game rating stays on the old plain average (its table was set to that), the accuracy shown is the stricter one */
+    const ac = accuracyGame(A.evals.map(v => winPct(v || 0)), all, A.moves.map(m => m.color)), r1 = x => Math.round(x * 10) / 10;
+    A.sum = {accW: r1(ac.w), accB: r1(ac.b), rawW: r1(accuracyFrom(losses.w)), rawB: r1(accuracyFrom(losses.b)), counts};
   },
   saveSummary(){
     const A = this.A, meta = this.meta; if (!A.sum) return;
@@ -6955,7 +6973,7 @@ Views.review = {
     else {
       const s = A.sum, me = A.me; const row = side => CLS_ORDER.map(k => `<div class="li" style="padding:5px 4px"><span class="cls" style="background:${CLS[k].c}">${CLS[k].sym}</span><div class="grow"><div class="t" style="font-size:13.5px">${CLS[k].name}</div></div><b>${(s.counts.w[k] || 0)}</b><b style="width:28px;text-align:right">${(s.counts.b[k] || 0)}</b></div>`).join("");
       top = `${m && A.cls[ply - 1] ? this.explain(ply - 1) : `<div class="msg"><div class="ic">★</div><div><h4>Review ready</h4><p>Tap the right side of the board for the next move, the left side to go back. Hold to jump to the end or the start. Every move that wasn't the best shows the better one in green.</p></div></div>`}
-        <!--OPN--><div class="grid2" style="margin-top:10px">${["w", "b"].map(c => { const gr = gameRating(c === "w" ? s.accW : s.accB, A.moves.filter(x => x.color === c).length); return `<div class="stat"><span>${c === "w" ? "White accuracy" : "Black accuracy"}</span><b>${c === "w" ? s.accW : s.accB}</b>${gr ? `<span class="rv-gr">Game rating ≈ ${gr}</span>` : ""}</div>`; }).join("")}</div>
+        <!--OPN--><div class="grid2" style="margin-top:10px">${["w", "b"].map(c => { const gr = gameRating(c === "w" ? (s.rawW != null ? s.rawW : s.accW) : (s.rawB != null ? s.rawB : s.accB), A.moves.filter(x => x.color === c).length); return `<div class="stat"><span>${c === "w" ? "White accuracy" : "Black accuracy"}</span><b>${c === "w" ? s.accW : s.accB}</b>${gr ? `<span class="rv-gr">Game rating ≈ ${gr}</span>` : ""}</div>`; }).join("")}</div>
         ${this.keyMoments()}
         <details style="margin-top:10px"><summary class="muted" style="cursor:pointer;font-weight:800">Move quality table</summary><div class="list" style="margin-top:6px"><div class="li" style="padding:4px"><div class="grow"></div><span class="dim" style="font-size:12px">White</span><span class="dim" style="font-size:12px;width:34px;text-align:right">Black</span></div>${row()}</div></details>`;
     }
@@ -7201,14 +7219,21 @@ const Coach = {
   },
   /* after a game: what decided it, from the analysis (key moments with the better move, and where the evaluation turned) */
   async summary(A, me, info, grMe, grOp){
-    const key = "chessnat-sum-" + this.lang() + "-" + hashStr(A.pgn + me); try { const c = JSON.parse(localStorage.getItem(key) || "null"); if (c) return c; } catch(e) {}
+    const key = "chessnat-sum2-" + this.lang() + "-" + hashStr(A.pgn + me); try { const c = JSON.parse(localStorage.getItem(key) || "null"); if (c) return c; } catch(e) {}
     const pov = v => v == null ? null : me === "w" ? v : -v, moments = [];
     A.moves.forEach((m, i) => { const c = A.cls[i]; if (!["mistake", "miss", "blunder", "brilliant", "great"].includes(c)) return;
-      moments.push({who: m.color === me ? "you" : "they", no: Math.floor(i / 2) + 1, played: m.san, cls: c, best: sanOf(A.fens[i], A.lines[i] && A.lines[i].best) || "", before: pov(A.evals[i]), after: pov(A.evals[i + 1])}); });
+      /* the facts the coach must stick to (it used to get only "c3, better was …" and made up a lost queen, Nat Nov 2026):
+         what really happened on the board (this move and the next two of the game), what the engine's answer to it would
+         have won, and what the better move does */
+      const best = sanOf(A.fens[i], A.lines[i] && A.lines[i].best) || "", LP = A.lines[i + 1] && A.lines[i + 1][0];
+      moments.push({who: m.color === me ? "you" : "they", no: Math.floor(i / 2) + 1, played: m.san, cls: c, best, before: pov(A.evals[i]), after: pov(A.evals[i + 1]),
+        game: this.notes(A.fens[i], A.moves.slice(i, i + 3).map(x => x.san), me),
+        punish: LP && LP.pv ? this.notes(A.fens[i + 1], this.sans(A.fens[i + 1], LP.pv, 3), me) : [],
+        better: best && best !== m.san ? this.notes(A.fens[i], [best], me) : []}); });
     const turn = A.evals.findIndex(v => v != null && Math.abs(v) >= 300);
     const res = info.res === "1/2-1/2" ? "draw" : (info.res === "1-0") === (me === "w") ? "you won" : "you lost";
     const r = await this.api({mode: "summary", me, fen: A.fens[A.fens.length - 1], result: res, why: info.why || "", opp: info.oppName || "", moves: A.moves.length,
-      acc: {you: me === "w" ? A.sum.accW : A.sum.accB, them: me === "w" ? A.sum.accB : A.sum.accW}, rating: {you: grMe, them: grOp}, moments: moments.slice(0, 14), turn: turn > 0 ? {no: Math.floor((turn - 1) / 2) + 1, ev: pov(A.evals[turn])} : null});
+      acc: {you: me === "w" ? A.sum.accW : A.sum.accB, them: me === "w" ? A.sum.accB : A.sum.accW}, rating: {you: grMe, them: grOp}, moments: moments.slice(0, 14), end: {material: this.mat(A.final || this.after(A.fens[0], A.moves.map(x => x.san)), me), last: this.notes(A.fens[Math.max(0, A.fens.length - 3)], A.moves.slice(-2).map(x => x.san), me)}, turn: turn > 0 ? {no: Math.floor((turn - 1) / 2) + 1, ev: pov(A.evals[turn])} : null});
     try { localStorage.setItem(key, JSON.stringify(r)); } catch(e) {} return r;
   },
   /* in a game: what to aim for now, without giving the move away */
@@ -7258,7 +7283,7 @@ const EndReview = {
     const bar = el.querySelector(".end-bar i"), A = await this.analyse(info.pgn, (k, tot) => { if (bar) bar.style.width = Math.round(k / tot * 100) + "%"; });
     clearInterval(el._flick); if (!el.isConnected) return; if (!A || !A.sum){ el.remove(); return; }
     const me = info.me, op = me === "w" ? "b" : "w", acc = c => c === "w" ? A.sum.accW : A.sum.accB, cnt = c => A.moves.filter(m => m.color === c).length;
-    const grMe = gameRating(acc(me), cnt(me)), grOp = gameRating(acc(op), cnt(op)), bad = A.sum.counts[me] || {};
+    const raw = c => (c === "w" ? A.sum.rawW : A.sum.rawB) != null ? (c === "w" ? A.sum.rawW : A.sum.rawB) : acc(c), grMe = gameRating(raw(me), cnt(me)), grOp = gameRating(raw(op), cnt(op)), bad = A.sum.counts[me] || {};
     const marks = ["blunder", "miss", "mistake"].filter(k => bad[k]).map(k => `<span class="cls" style="background:${CLS[k].c}">${CLS[k].sym}</span>${bad[k]}`).join(" ");
     el.innerHTML = `<div class="end-coach"><span class="end-av">${coachAvatar(46)}</span><div class="end-bub end-say"><span class="cw-dot"></span></div></div>
       <div class="end-acc"><div class="ea me"><small>You</small><b>${acc(me).toFixed(1)}</b><span>Accuracy</span>${grMe ? `<em>Game rating ≈ ${grMe}</em>` : ""}${marks ? `<i>${marks}</i>` : ""}</div>
@@ -15420,7 +15445,7 @@ const Ranks = {
 <script src="games/net.js?v=136"></script>
 <script src="games/online.js?v=129"></script>
 <script src="games/song_jg.js?v=1"></script>
-<script src="games/song.js?v=14"></script>
+<script src="games/song.js?v=15"></script>
 <script src="games/natposter.js?v=131"></script>
 <script src="games/arena.js?v=137"></script>
 <script src="games/tipp.js?v=133"></script>

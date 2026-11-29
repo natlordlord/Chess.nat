@@ -189,6 +189,12 @@ const PARTS = {
     await page.waitForFunction(() => /open king/.test((document.querySelector(".overlay .end-an") || {}).innerText || ""), null, {timeout: 20000}).catch(() => {});
     const sent = (global.__coachSum || [])[s0] || "";
     ok(/Decided by the open king/.test(await txt(page, ".overlay .end-an")) && /move 6, you played Be3 \((mistake|miss|blunder)\), better was Nxg5/.test(sent), "Coach Nat sagt, woran es lag (mit den Schlüsselmomenten)", sent.slice(-600));
+    /* Nat, Nov 2026: the coach said "you lost your queen on d1 to the bishop on c4" – it only had the move names. Now every key moment comes with what really happened on the board */
+    ok(/move 6, you played Be3[^\n]*\n   on the board: you: bishop c1→e3/.test(sent) && /better was: you: knight f3→g5, takes the pawn on g5/.test(sent) && /their best answer would have been: they: /.test(sent) && /At the end: material [+-]?\d+ for you/.test(sent), "Coach Nat bekommt zu jedem Schlüsselmoment, was wirklich auf dem Brett passiert ist (schlagen, Material) – und darf nichts anderes erfinden", sent.slice(-900));
+    /* accuracy like Lichess: one blunder among good moves pulls it down hard; same moves without the blunder stay high */
+    const ac = await page.evaluate(() => { const wp = new Array(21).fill(50), col = Array.from({length: 20}, (_, i) => i % 2 ? "b" : "w");
+      const l1 = col.map((c, i) => c === "w" && i === 8 ? 40 : 1), a1 = accuracyGame(wp, l1, col), old = accuracyFrom(l1.filter((_, i) => col[i] === "w")); return {neu: a1.w, alt: old, b: a1.b}; });
+    ok(ac.neu < ac.alt - 3 && ac.neu < 78 && ac.b > 90, `Genauigkeit wie bei Lichess: ein grober Patzer unter 10 Zügen drückt sie stärker (${ac.neu.toFixed(1)} statt bisher ${ac.alt.toFixed(1)}), ohne Patzer bleibt sie hoch (${ac.b.toFixed(1)})`, JSON.stringify(ac));
     await page.evaluate(() => { document.querySelectorAll(".lvup, .ntf").forEach(n => n.remove()); [...document.body.children].forEach(n => { if (getComputedStyle(n).position === "fixed" && !n.querySelector(".overlay") && !n.matches("nav,.tabbar,#app,main")) n.remove(); }); }); await page.shot("endbildschirm");
     ok(await page.evaluate(p => !!(Views.review.cache && Views.review.cache[p]), pgn), "die Analyse liegt schon für das Review bereit");
     await clean(page, "Spielende"); await page.context().close();
@@ -1353,6 +1359,8 @@ const PARTS = {
     const sbm = /\+(\d) ⚡/.exec(ra), sb2 = sbm ? +sbm[1] : 0, ms2 = /(\d+,\d) s/.exec(ra), mine2 = await txt(a, ".sg-gain");
     ok(ms2 && mine2.trim() === "+" + (3 + sb2) && new RegExp(esc(bareT(cur()))).test(rb), `beide fertig: sofort die Auflösung mit deiner Zeit (${ms2 && ms2[1]} s), du +${3 + sb2} (2 richtig + ${sb2} Tempo + 1 schnellster), Mila sieht die Lösung`, ra.slice(0, 300) + " | " + mine2);
     ok(/\(du\)/.test(await txt(a, ".sg-br.me")) && new RegExp("\\b" + (3 + sb2) + "$").test(await txt(a, ".sg-br.me")), "eine Liste für alle: Antwort, Zeit, Punkte für den Song und der Stand", await txt(a, ".sg-bd"));
+    { const wn = await txt(a, ".sg-win"), wm = await txt(b, ".sg-win"), fr = await a.evaluate(() => { const r = document.querySelector(".sg-br"); return {win: r.classList.contains("win"), me: r.classList.contains("me"), n: document.querySelectorAll(".sg-br.win").length}; });
+      ok(/Nat Tester/.test(wn) && /holt den Song/.test(wn) && new RegExp("\\+" + (3 + sb2)).test(wn) && /Nat Tester/.test(wm) && fr.win && fr.me && fr.n === 1, "im Mittelpunkt steht, wer den Song geholt hat: groß und grün oben, in der Liste ganz oben mit 🏆 – der Gesamtstand nur klein", wn + " | " + wm + " | " + JSON.stringify(fr)); }
     ok(!(await has(a, '[data-x="next"]')) && await has(a, '[data-x="nx"]'), "auch der Gastgeber tippt „Weiter“ – keiner überspringt die anderen");
     f = await b.evaluate(() => ({b: Math.round(document.querySelector('[data-x="nx"]').getBoundingClientRect().bottom), h: innerHeight})); ok(f.b < f.h - 60, "die Auflösung passt auf einen Bildschirm (Weiter bei " + f.b + " px)", JSON.stringify(f));
     ok((await audio(a)).on && (await audio(b)).on, "nach der Auflösung läuft der Song weiter", JSON.stringify([await audio(a), await audio(b)]));
