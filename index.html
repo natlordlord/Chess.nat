@@ -7233,7 +7233,7 @@ const Coach = {
     const turn = A.evals.findIndex(v => v != null && Math.abs(v) >= 300);
     const res = info.res === "1/2-1/2" ? "draw" : (info.res === "1-0") === (me === "w") ? "you won" : "you lost";
     const r = await this.api({mode: "summary", me, fen: A.fens[A.fens.length - 1], result: res, why: info.why || "", opp: info.oppName || "", moves: A.moves.length,
-      acc: {you: me === "w" ? A.sum.accW : A.sum.accB, them: me === "w" ? A.sum.accB : A.sum.accW}, rating: {you: grMe, them: grOp}, moments: moments.slice(0, 10), end: {material: this.mat(A.final || this.after(A.fens[0], A.moves.map(x => x.san)), me), last: this.notes(A.fens[Math.max(0, A.fens.length - 3)], A.moves.slice(-2).map(x => x.san), me)}, turn: turn > 0 ? {no: Math.floor((turn - 1) / 2) + 1, ev: pov(A.evals[turn])} : null});
+      acc: {you: me === "w" ? A.sum.accW : A.sum.accB, them: me === "w" ? A.sum.accB : A.sum.accW}, rating: {you: grMe, them: grOp}, moments: moments.slice(0, 14), end: {material: this.mat(A.final || this.after(A.fens[0], A.moves.map(x => x.san)), me), last: this.notes(A.fens[Math.max(0, A.fens.length - 3)], A.moves.slice(-2).map(x => x.san), me)}, turn: turn > 0 ? {no: Math.floor((turn - 1) / 2) + 1, ev: pov(A.evals[turn])} : null});
     try { localStorage.setItem(key, JSON.stringify(r)); } catch(e) {} return r;
   },
   /* in a game: what to aim for now, without giving the move away */

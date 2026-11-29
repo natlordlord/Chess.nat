@@ -150,7 +150,7 @@ ${L.map(x => lineText(x, me)).join("\n") || "- none"}`;
     }
     if (b.mode === "summary"){
       const nl = (a, n) => (Array.isArray(a) ? a : []).slice(0, n).map(x => clip(x, 160)).join(" | ");
-      const M = (Array.isArray(b.moments) ? b.moments : []).slice(0, 12).map(m => `- move ${Number(m.no) || 0}, ${m.who === "you" ? "you" : "they"} played ${clip(m.played, 10)} (${clip(m.cls, 12)})${m.best && m.best !== m.played ? `, better was ${clip(m.best, 10)}` : ""}; engine before ${evalWords(m.before, "w")}, after ${evalWords(m.after, "w")}`
+      const M = (Array.isArray(b.moments) ? b.moments : []).slice(0, 14).map(m => `- move ${Number(m.no) || 0}, ${m.who === "you" ? "you" : "they"} played ${clip(m.played, 10)} (${clip(m.cls, 12)})${m.best && m.best !== m.played ? `, better was ${clip(m.best, 10)}` : ""}; engine before ${evalWords(m.before, "w")}, after ${evalWords(m.after, "w")}`
         + (nl(m.game, 3) ? `\n   on the board: ${nl(m.game, 3)}` : "") + (nl(m.punish, 3) ? `\n   their best answer would have been: ${nl(m.punish, 3)}` : "") + (nl(m.better, 1) ? `\n   better was: ${nl(m.better, 1)}` : "")).join("\n");
       const E = b.end && typeof b.end === "object" ? b.end : null, em = E && isFinite(Number(E.material)) ? Number(E.material) : null;
       const n = x => (x == null || !isFinite(Number(x))) ? "?" : Number(x).toFixed(1);
