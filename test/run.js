@@ -194,6 +194,10 @@ const PARTS = {
     /* accuracy like Lichess: one blunder among good moves pulls it down hard; same moves without the blunder stay high */
     const ac = await page.evaluate(() => { const wp = new Array(21).fill(50), col = Array.from({length: 20}, (_, i) => i % 2 ? "b" : "w");
       const l1 = col.map((c, i) => c === "w" && i === 8 ? 40 : 1), a1 = accuracyGame(wp, l1, col), old = accuracyFrom(l1.filter((_, i) => col[i] === "w")); return {neu: a1.w, alt: old, b: a1.b}; });
+    /* strict like Chess.com (Nat: "Go ja"): giving the queen away in an already lost game still counts – winning chances alone barely moved there */
+    const st = await page.evaluate(() => { const g = new Chess(), f = [g.fen()], mv = []; "e4 e5 Nf3 Nc6 Bc4 Bc5 c3 Nf6 d4 exd4".split(" ").forEach(x => { mv.push(g.move(x)); f.push(g.fen()); });
+      const ev = f.map((_, i) => i <= 8 ? -600 : -1500), A = {moves: mv, fens: f, evals: ev, lines: f.map(() => Object.assign([], {best: "h2h4"})), cls: []}; Views.review.classify.call({A}); return A.sum; });
+    ok(st.accW < st.rawW - 10 && st.accB > 95, `Genauigkeit streng wie bei Chess.com: Dame weggegeben in schon verlorener Stellung drückt sie deutlich (${st.accW} statt ${st.rawW}), der andere bleibt bei ${st.accB}`, JSON.stringify(st));
     ok(ac.neu < ac.alt - 3 && ac.neu < 78 && ac.b > 90, `Genauigkeit wie bei Lichess: ein grober Patzer unter 10 Zügen drückt sie stärker (${ac.neu.toFixed(1)} statt bisher ${ac.alt.toFixed(1)}), ohne Patzer bleibt sie hoch (${ac.b.toFixed(1)})`, JSON.stringify(ac));
     await page.evaluate(() => { document.querySelectorAll(".lvup, .ntf").forEach(n => n.remove()); [...document.body.children].forEach(n => { if (getComputedStyle(n).position === "fixed" && !n.querySelector(".overlay") && !n.matches("nav,.tabbar,#app,main")) n.remove(); }); }); await page.shot("endbildschirm");
     ok(await page.evaluate(p => !!(Views.review.cache && Views.review.cache[p]), pgn), "die Analyse liegt schon für das Review bereit");
