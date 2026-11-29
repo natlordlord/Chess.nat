@@ -2937,7 +2937,7 @@ h1.h-title{letter-spacing:-.02em}
 <script src="config.js"></script>
 <script src="platform.js"></script>
 <script>
-const CHESSNAT_BUILD = "1795921578";
+const CHESSNAT_BUILD = "1795924926";
 /* ===== Languages: English is built in; German comes as a dictionary (data/i18n_de.json).
    Every text the app shows is translated the moment it lands on the page: exact sentences by lookup,
    sentences with names or numbers in them by pattern ("{0} won" → "{0} hat gewonnen").
@@ -11335,7 +11335,7 @@ function linkList(){
   return `<div class="list" style="margin-top:10px">${gs.map(([id, r]) => { const g = new Chess(); (r.moves || []).forEach(u => g.move({from: u.slice(0,2), to: u.slice(2,4), promotion: u[4] || undefined})); const my = g.turn() === r.color; return `<div class="li" data-lgid="${id}" style="cursor:pointer"><span class="pill ${r.result ? "" : my ? "go" : ""}">${r.result ? r.result : my ? "Your move" : "Waiting"}</span><div class="grow"><div class="t">vs ${esc(r.opp || "Friend")}</div><div class="s">${(r.moves || []).length} moves · ${new Date(r.ts).toLocaleDateString(DLOC())}</div></div><span class="muted">›</span></div>`; }).join("")}</div>`;
 }
 Views.friend = {
-  mount(main, arg){ this.main = main; this.cfg = this.cfg || {tc: [10, 0], color: "r"}; this.ranked = arg && arg.ranked || null; if (arg && arg.join) this.join(arg.join, !!arg.host); else this.menu(); },
+  mount(main, arg){ this.main = main; this.cfg = this.cfg || {tc: [10, 0], color: "r"}; this.ranked = arg && arg.ranked || null; this.spec = !!(arg && arg.spec); if (arg && arg.join) this.join(arg.join, !!arg.host); else this.menu(); },
   unmount(){ this.leave(); },
   leave(){ const st = this.st;
     if (this.ranked && st && !st.result && (st.seat === "w" || st.seat === "b")) this.rankedReport(st.moves.length < 2 ? "void" : st.seat === "w" ? "0-1" : "1-0", st.moves.length < 2 ? "aborted" : "left the game");
@@ -11424,7 +11424,7 @@ Views.friend = {
   rebuild(moves){ const s = this.st; s.g = new Chess(); s.moves = []; moves.forEach(u => { if (s.g.move({from: u.slice(0,2), to: u.slice(2,4), promotion: u[4] || undefined})) s.moves.push(u); }); this.board.set(s.g, lastMv(s.g)); },
   sync(){
     const s = this.st; if (!s) return; const peers = this.peersInfo();
-    if (!s.host && !s.seat){ const h = peers.find(p => p.presence.host) || peers.find(p => p.presence.seat === "w" || p.presence.seat === "b"); if (h){ s.tc = h.presence.tc; s.gameNo = h.presence.gameNo; s.rev = h.presence.rev || 0; const taken = peers.filter(p => p.presence.seat && p.presence.seat !== "spec").map(p => p.presence.seat); const free = h.presence.seat === "w" ? "b" : "w"; s.seat = taken.includes(free) ? "spec" : free; this.board.setOrientation(s.seat === "b" ? "b" : "w"); if (s.tc && s.tc[0]) s.clk = [s.tc[0] * 60000, s.tc[0] * 60000]; this.publish(); } }
+    if (!s.host && !s.seat){ const h = peers.find(p => p.presence.host) || peers.find(p => p.presence.seat === "w" || p.presence.seat === "b"); if (h){ s.tc = h.presence.tc; s.gameNo = h.presence.gameNo; s.rev = h.presence.rev || 0; const taken = peers.filter(p => p.presence.seat && p.presence.seat !== "spec").map(p => p.presence.seat); const free = h.presence.seat === "w" ? "b" : "w"; s.seat = this.spec || taken.includes(free) ? "spec" : free; this.board.setOrientation(s.seat === "b" ? "b" : "w"); if (s.tc && s.tc[0]) s.clk = [s.tc[0] * 60000, s.tc[0] * 60000]; this.publish(); } }
     const o = this.opp();
     if (o && !this.hadOpp){ this.hadOpp = true; if (s.seat !== "spec"){ toast(nickOf(o.by, o.presence.name || "Your friend") + " joined"); Sound.play("GenericNotify", .7); } }
     if (!o) this.hadOpp = false;
@@ -15411,21 +15411,21 @@ const Ranks = {
 
 </script>
 <!-- Games: party games for one phone (games/*.js); loaded before boot so #games and #party open directly -->
-<script src="games/core.js?v=129"></script>
+<script src="games/core.js?v=132"></script>
 <script src="games/imposter.js?v=128"></script>
 <script src="games/werwolf.js?v=128"></script>
 <script src="games/cards.js?v=128"></script>
 <script src="games/heads.js?v=128"></script>
 <script src="games/more.js?v=128"></script>
-<script src="games/net.js?v=135"></script>
-<script src="games/online.js?v=128"></script>
+<script src="games/net.js?v=136"></script>
+<script src="games/online.js?v=129"></script>
 <script src="games/song_jg.js?v=1"></script>
-<script src="games/song.js?v=11"></script>
-<script src="games/natposter.js?v=130"></script>
+<script src="games/song.js?v=13"></script>
+<script src="games/natposter.js?v=131"></script>
 <script src="games/arena.js?v=137"></script>
 <script src="games/tipp.js?v=133"></script>
 <script src="games/nations.js?v=1"></script>
-<script src="games/now.js?v=3"></script>
+<script src="games/now.js?v=4"></script>
 <script src="data/foods_bls.js?v=1"></script>
 <script src="data/foods.js?v=4"></script>
 <script src="games/kcal.js?v=198"></script>

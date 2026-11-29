@@ -1,7 +1,7 @@
 /* ===== Chess.nat Games: party games for one phone (pass it around), with Chess as one of the games.
    Built only from the app's own parts: the same tiles, buttons, colours and sounds (every tap is the pawn "plop").
    Buttons follow the app language; the cards of the word games are German.
-   Each game file calls PG.add({...}); Views.games is the hub, Views.party hosts the game you picked. ===== */
+   Each game file calls PG.add({...}); the lobby (net.js) is where games are picked, Views.party hosts a game on one phone. ===== */
 const PG = (() => {
   const de = () => typeof I18N === "undefined" || I18N.lang === "de";
   const T = (en, dg) => de() ? dg : en;
@@ -217,48 +217,23 @@ Object.assign(ICONS, {
 });
 
 /* ===== Hub ===== */
-Views.games = {
-  /* one plain grid: pick what you want to play. Chess opens its own choices (online, bots, duel…), every party game opens its game */
-  mount(main){
-    const {T, h} = PG, open = typeof PNet !== "undefined" && PNet.P && !PNet.P.solo;
-    const tile = (attr, art, ac, name, sub) => `<button class="tile pg-gt" ${attr} style="--ac:${ac}"><span class="pg-art">${art}</span><h3>${name}</h3><p>${sub}</p></button>`;
-    const list = [tile(`data-go="play"`, `<i class="pc wn" style="width:38px;height:38px;display:block"></i>`, "#7FB24A", T("Chess", "Schach"), T("Online, bots, friends, duel, battle.", "Online, Bots, Freunde, Duell, Battle."))]
-      .concat([tile(`data-go="tipp"`, "⚽", "#DC052D", T("Tipping game", "Tippspiel"), T("Tip the score: football and UFC title fights.", "Ergebnis tippen: Fußball und UFC-Titelkämpfe."))])
-      .concat(PG.games.some(g => g.id === "natposter") ? [tile(`data-g="natposter"`, "🚀", "#7B5CD6", "Natposter", T("Space station, tasks, a traitor.", "Raumstation, Aufgaben, ein Verräter."))] : [])
-      .concat(PG.games.filter(g => g.id !== "natposter").sort((a, b) => ({song: 2, arena: 1}[b.id] || 0) - ({song: 2, arena: 1}[a.id] || 0)).map(g => { const a = PG.ART[g.id] || ["🎲", "#7FB24A"]; return tile(`data-g="${g.id}"`, a[0], a[1], h(T(g.name[0], g.name[1])), h(T(g.sub[0], g.sub[1]))); }));
-    main.innerHTML = `<div class="page"><h1 class="h-title">${T("Games", "Spiele")}</h1>
-      <div id="pgrj" data-notr></div>
-      <div class="tiles pg-all" data-notr style="margin-top:12px">${list.join("")}</div>
-      <div class="pg-code" data-notr><button class="btn ghost" data-lobby>${icon("users", 18)} ${open ? T("Back to your lobby", "Zurück zur Lobby") + " · " + h(PNet.P.code.toUpperCase()) : T("Join with a code", "Mit Code beitreten")}</button></div></div>`;
-    $$("[data-go]", main).forEach(b => b.onclick = () => { Sound.tap(); App.go(b.dataset.go); });
-    $$("[data-g]", main).forEach(b => b.onclick = () => { Sound.tap(); App.go("party", {g: b.dataset.g}); });
-    const lb = main.querySelector("[data-lobby]"); if (lb) lb.onclick = () => { Sound.tap(); App.go("lobby"); };
-    this.rejoin(main);
-  },
-  /* lobbies you can go back to: the one you just left and the party invites of the last hours */
-  async rejoin(main){
-    const {T, h} = PG, box = main.querySelector("#pgrj"); if (!box) return; const cur = typeof PNet !== "undefined" && PNet.P ? PNet.P.code : null, L = [], seen = new Set([cur]);
-    const add = (c, who, g) => { if (!c || seen.has(c)) return; seen.add(c); L.push({c, who, g}); };
-    const lf = PG.st.left; if (lf && Date.now() - lf.t < 3 * 3600e3) add(lf.c, T("Your last lobby", "Deine letzte Lobby"), null);
-    const draw = () => { if (!box.isConnected) return; box.innerHTML = L.length ? `<div class="pg-sec">${T("Back into the game", "Zurück ins Spiel")}</div><div class="list">${L.map(x => { const g = x.g && PG.games.find(q => q.id === x.g);
-      return `<div class="li"><div class="grow"><div class="t">${h(x.who)}</div><div class="s">${g ? h(T(g.name[0], g.name[1])) + " · " : ""}${h(x.c.toUpperCase())}</div></div><button class="btn sm go" data-rj="${h(x.c)}">${T("Join", "Beitreten")}</button></div>`; }).join("")}</div>` : "";
-      box.querySelectorAll("[data-rj]").forEach(b => b.onclick = () => { Sound.tap(); App.go("lobby", {join: b.dataset.rj}); }); };
-    draw();
-    try { const sb = window.ChessSite && window.ChessSite.sb, me = typeof Social !== "undefined" && Social.me; if (!sb || !me) return;
-      const {data} = await sb.from("chess_invites").select("code,tc,from_id,created_at,status").eq("to_id", me).like("tc", "p:%").neq("status", "declined").gt("created_at", new Date(Date.now() - 3 * 3600e3).toISOString()).order("created_at", {ascending: false}).limit(5);
-      (data || []).forEach(r => { const p = Social.P ? Social.P(r.from_id) : null; add(r.code, p && p.name ? T(`${p.name}'s lobby`, `Lobby von ${p.name}`) : T("Invite", "Einladung"), r.tc.slice(2)); }); draw(); } catch(e) {}
-  }
-};
+/* the games tab is the lobby (Nathan: "dann kann dieser Spiele-Tab endlich weg, man ist direkt in der Lobby, in der man zuletzt
+   war"): you land in your lobby with the game played last, and pick any game there. "games" stays as a name for links */
+Views.games = {mount(){ setTimeout(() => App.go("lobby"), 0); }};
 
-/* ===== One party game ===== */
+/* a game that is only played together (Song raten): straight into a lobby. Already in one: back there (as host, with this game) */
+PG.openLobby = g => { const P = typeof PNet !== "undefined" && PNet.P;
+  if (P && !P.solo){ if (P.isHost && !P.G && P.game !== g) PNet.setGame(g); App.go("lobby"); return; }
+  App.go("lobby", {host: true, game: g}); };
 Views.party = {
   mount(main, arg){
     const {T} = PG; const id = (arg && arg.g) || PG.st.last; const g = PG.games.find(x => x.id === id);
     if (!g){ setTimeout(() => App.go("games"), 0); return; }
+    if (PG.online && PG.online[g.id] && PG.online[g.id].direct){ setTimeout(() => PG.openLobby(g.id), 0); return; }
     PG.st.last = g.id; PG.persist(); PG.running = false;
     main.innerHTML = `<div class="page pg" data-notr style="max-width:640px"><button class="btn ghost sm" id="pgback">← ${T("Games", "Spiele")}</button>${PG.online && PG.online[g.id] && g.id !== "natposter" ? `<button class="unit pg-onl" id="pgon"><span class="pg-onl-i">📱📱📱</span><span style="flex:1;text-align:left"><b>${T("Everyone on their own phone", "Jeder mit eigenem Handy")}</b><small>${T("Open a lobby and invite your friends", "Lobby öffnen und Freunde einladen")}</small></span>${icon("users", 22)}</button>` : ""}<div id="pgbody"></div></div>`;
     const body = $("#pgbody", main), back = $("#pgback", main), onl = $("#pgon", main);
-    if (onl) onl.onclick = () => App.go("lobby", {host: true, game: g.id});
+    if (onl) onl.onclick = () => PG.openLobby(g.id);
     /* leaving a running game asks once more */
     back.onclick = () => { if (PG.running && !back.dataset.armed){ back.dataset.armed = 1; back.textContent = T("End the game? Tap again", "Spiel beenden? Nochmal tippen"); PG.later(() => { delete back.dataset.armed; back.textContent = "← " + T("Games", "Spiele"); }, 3000); return; } App.go("games"); };
     /* every button plops like a pawn, the way the whole app does */
@@ -274,8 +249,10 @@ Views.party = {
 /* ===== Place it in the app: a "Games" tab (Chess lives inside it) and a rail entry ===== */
 (() => {
   const {T} = PG;
-  const i = TABS.findIndex(t => t[0] === "play"); if (i >= 0) TABS[i] = ["games", T("Games", "Spiele"), "dice"];
+  const i = TABS.findIndex(t => t[0] === "play"); if (i >= 0) TABS[i] = ["games", T("Play", "Spielen"), "dice"];
+  /* every way into "games" ends in the lobby */
+  const go0 = App.go.bind(App); App.go = function(r, arg, back){ return go0(r === "games" ? "lobby" : r, arg, back); };
   Object.keys(TAB_OF).forEach(k => { if (TAB_OF[k] === "play") TAB_OF[k] = "games"; });
   Object.assign(TAB_OF, {play: "games", games: "games", party: "games"});
-  if (!NAV.some(n => n[0] === "games")) NAV.splice(1, 0, ["games", T("Games", "Spiele"), "dice"]);
+  if (!NAV.some(n => n[0] === "games")) NAV.splice(1, 0, ["games", T("Play", "Spielen"), "dice"]);
 })();

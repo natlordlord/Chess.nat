@@ -11,7 +11,8 @@ const Now = (() => {
   /* what this phone is doing: a party lobby counts first, then the screen you're on */
   function mine(){
     const P = typeof PNet !== "undefined" ? PNet.P : null;
-    if (P && P.game){ if (P.solo) return {k: "solo", g: P.game};
+    /* a lobby you're alone in and haven't invited anyone to is private: friends don't see it */
+    if (P && P.game && !(P.isHost && !P.pub && !P.G && !P.solo)){ if (P.solo) return {k: "solo", g: P.game};
       return {k: "party", g: P.game, c: P.code, run: P.isHost ? !!P.G : !!(P.msg && !P.msg.lobby), n: ((P.isHost ? P.roster : P.msg && P.msg.players) || []).length}; }
     const r = typeof App !== "undefined" ? App.route : "";
     /* a chess screen only counts once its board is up (most of them start with a menu) */
