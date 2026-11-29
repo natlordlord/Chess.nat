@@ -345,4 +345,46 @@
       const head = s.over ? (s.over === 3 ? T("Draw", "Unentschieden") : me === s.over ? T("You win! 🎉", "Du gewinnst! 🎉") : T(`${nm(api, s.pl[s.over - 1])} wins!`, `${nm(api, s.pl[s.over - 1])} gewinnt!`)) : me === s.turn ? T("Your move", "Du bist dran") : T(`${nm(api, s.pl[s.turn - 1])} to move`, `${nm(api, s.pl[s.turn - 1])} ist dran`);
       return Object.assign(base, {k: "c4-" + s.n, say: head, c4: {b: s.b, win: s.win, last: s.last, mine: me, turn: s.turn, over: !!s.over, names: s.pl.map(x => nm(api, x))}, btns: s.over && isHost(G, id) ? [{a: "again", l: T("Play again", "Nochmal"), s: "go"}] : []});
     }};
+  /* ================= Chess in the lobby (Nathan): two of you play a live game with a clock, everyone else watches.
+     The host picks who plays and the clock; on start every phone goes to the same live game room (Views.friend): the two
+     players take the seats, the others watch. The lobby stays; afterwards the tab brings everyone back ================= */
+  const TCS = [["3+2", "⚡ 3 + 2", ["Blitz", "Blitz"]], ["5+0", "⚡ 5 min", ["Blitz", "Blitz"]], ["10+0", "⏱️ 10 min", ["Rapid", "Schnellschach"]], ["15+10", "⏱️ 15 + 10", ["Rapid", "Schnellschach"]], ["30+0", "🐢 30 min", ["Classical", "Klassisch"]], ["0+0", "♾️ " + T("No clock", "Ohne Uhr"), ["Take your time", "Ohne Zeitdruck"]]];
+  /* who plays: the two picked (if they're still here), otherwise the host and the first one after */
+  const chessPair = (m, o) => { const on = (m.players || []).filter(p => p.on).map(p => p.id), a = on.includes(o.pa) ? o.pa : m.host, b = on.includes(o.pb) && o.pb !== a ? o.pb : on.find(x => x !== a) || null; return [a, b]; };
+  const pname = (m, id) => { const p = (m.players || []).find(x => x.id === id); return p ? p.name : "?"; };
+  const esc2 = x => PG.h(x);
+  function chessWho(m){ const P = PNet.P; if (!P) return; const o = Object.assign({}, PNet.defaults("chess"), P.opts || {}), [a, b] = chessPair(m, o), on = m.players.filter(p => p.on); let sel = [a, b].filter(Boolean);
+    const sh = detailSheet(`<div class="sgs" data-notr><div class="sgs-h">${T("Who plays?", "Wer spielt?")}</div><p class="pg-sub" style="margin:0 0 10px">${T("Tap two. The others watch live.", "Tipp zwei an. Die anderen schauen live zu.")}</p><div class="sgs-col" data-cw></div>
+      <button class="btn go big" data-ok style="width:100%;margin-top:12px">${T("Done", "Fertig")}</button></div>`), box = sh.el.querySelector("[data-cw]");
+    const draw = () => { box.innerHTML = on.map(p => `<button class="sgs-big ${sel.includes(p.id) ? "on" : ""}" data-cp="${esc2(p.id)}"><span class="e">${sel[0] === p.id ? "⚪" : sel[1] === p.id ? "⚫" : "👀"}</span><span><b>${esc2(p.name)}</b><small>${sel.includes(p.id) ? T("plays", "spielt") : T("watches", "schaut zu")}</small></span></button>`).join("");
+      box.querySelectorAll("[data-cp]").forEach(b2 => b2.onclick = () => { const id = b2.dataset.cp; PG.vib(8); sel = sel.includes(id) ? sel.filter(x => x !== id) : sel.concat(id).slice(-2); draw(); }); };
+    draw(); sh.el.querySelector("[data-ok]").onclick = () => { if (sel.length === 2){ PNet.setOpt("pa", sel[0]); PNet.setOpt("pb", sel[1]); } sh.close(); }; }
+  /* into the live game: the first of the pair opens the room (with the clock), the second joins, everyone else watches */
+  const goLive = v => { if (v.role === "host"){ Views.friend.cfg = {tc: v.tc.slice(), color: v.color}; App.go("friend", {join: v.code, host: true}); }
+    else App.go("friend", v.role === "guest" ? {join: v.code} : {join: v.code, spec: true}); };
+  PG.online.chess = {min: 2, max: 24,
+    opts: [{k: "tc", l: ["Clock", "Bedenkzeit"], d: "10+0", c: TCS}, {k: "pa", hide: 1, d: ""}, {k: "pb", hide: 1, d: ""}],
+    lobby: {
+      tiles(o, isH, m, tile){ const [a, b] = chessPair(m, o), tc = TCS.find(x => x[0] === o.tc) || TCS[2];
+        return tile("cwho", "⚔️", T("Who plays?", "Wer spielt?"), b ? esc2(pname(m, a)) + " – " + esc2(pname(m, b)) : esc2(pname(m, a)), b ? T("everyone else watches live", "alle anderen schauen live zu") : T("invite someone to play against", "lade jemanden ein, gegen den du spielst"), true)
+          + tile("o:tc", tc[1].split(" ")[0], T("Clock", "Bedenkzeit"), esc2(tc[1].split(" ").slice(1).join(" ")), esc2(T(tc[2][0], tc[2][1])), true); },
+      head(m){ const r = m.res && m.res.chess; return r ? `<button class="sgl-res" data-x="cwatch">♟️ ${esc2(r.a)} – ${esc2(r.b)}</button>` : ""; },
+      click(x, m, ctx){ if (x === "cwatch"){ const r = m.res && m.res.chess; if (r) goLive({code: r.code, role: r.ia === PNet.me || r.ib === PNet.me ? "guest" : "spec"}); return true; }
+        if (x === "csolo"){ App.go("play"); return true; }
+        if (x === "cwho" && ctx.isHost){ chessWho(m); return true; } return false; },
+      /* alone: invite someone, or play on your own (bots, online, blitz) */
+      foot(m, f){ if (!f.isH || f.on.length >= 2) return null;
+        return {btn: `<button class="btn go big sgl-go" data-x="inv">＋ ${T("Invite someone to play", "Jemanden zum Spielen einladen")}</button>`, st: T("Chess in the lobby: two play, the others watch.", "Schach in der Lobby: zwei spielen, die anderen schauen zu."),
+          alt: `<button class="btn ghost sm sgl-alt" data-x="csolo">♟️ ${T("Play on your own: bots, online, blitz", "Allein spielen: Bots, online, Blitz")}</button>`}; }},
+    start(G, api){ const m = {players: api.roster().map(r => ({id: r.id, name: r.name, on: G.ids.includes(r.id)})), host: G.host}, [a, b] = chessPair(m, G.opts), tc = String(G.opts.tc || "10+0").split("+").map(Number);
+      G.s = {code: PNet.newCode(), a, b, tc: [tc[0] || 0, tc[1] || 0], color: Math.random() < .5 ? "w" : "b", t0: now()}; },
+    act(){},
+    /* after a few seconds (every phone is in the game room by then) the lobby comes back, with the game to watch at the top */
+    tick(G, api){ const s = G.s; if (s.toLobby || now() - s.t0 < 8000) return false;
+      s.res = {at: s.t0, chess: {code: s.code, a: api.name(s.a), b: api.name(s.b), ia: s.a, ib: s.b}}; s.toLobby = true; return true; },
+    view(G, id, api){ const s = G.s; return {custom: "chessgo", k: "c" + s.code, code: s.code, role: id === s.a ? "host" : id === s.b ? "guest" : "spec", tc: s.tc, color: s.color, a: api.name(s.a), b: api.name(s.b)}; }};
+  /* what each phone shows for a moment before it goes into the game */
+  PG.custom.chessgo = {stop(){}, draw(body, v){ if (body._cgo === v.code && body.querySelector(".pg-cgo")) return; body._cgo = v.code;
+    body.innerHTML = `<div class="pg-stage pg-cgo"><div class="pg-moon">♟️</div><div class="pg-name" style="font-size:28px">${esc2(v.a)} – ${esc2(v.b)}</div><p class="muted">${v.role === "spec" ? T("You watch live.", "Du schaust live zu.") : T("Your game starts …", "Deine Partie startet …")}</p></div>`;
+    if (PG._cgo === v.code) return; PG._cgo = v.code; setTimeout(() => { if (App.route === "lobby") goLive(v); }, 600); }};
 })();

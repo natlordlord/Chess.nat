@@ -188,7 +188,8 @@
     }};
 
   /* ---------------- the host's game ---------------- */
-  PG.online.natposter = {min: 4, max: 15, note: ["Like the space classic: crew does tasks, the Natposter kills in secret. Everyone walks around on their own phone.", "Wie der Weltraum-Klassiker: Die Crew löst Aufgaben, der Natposter tötet heimlich. Jeder läuft auf seinem eigenen Handy herum."],
+  /* the station has its own lobby and start (no ready buttons) */
+  PG.online.natposter = {min: 4, max: 15, noReady: true, note: ["Like the space classic: crew does tasks, the Natposter kills in secret. Everyone walks around on their own phone.", "Wie der Weltraum-Klassiker: Die Crew löst Aufgaben, der Natposter tötet heimlich. Jeder läuft auf seinem eigenen Handy herum."],
     opts: [{k: "mode", online: true, l: ["Mode", "Modus"], d: "np", c: [["np", ["🚀 Natposter", "🚀 Natposter"]], ["arena", ["⭐ Nat Stars", "⭐ Nat Stars"]]]}, {k: "team", online: true, l: ["Teams", "Teams"], d: "ffa", c: [["ffa", ["Everyone vs everyone", "Jeder gegen jeden"]], ["coop", ["🤝 Together vs bots", "🤝 Zusammen gegen Bots"]]]}, {k: "role", solo: true, l: ["Your role", "Deine Rolle"], d: "rnd", c: [["rnd", ["Random", "Zufall"]], ["crew", "Crew"], ["imp", "Natposter"], ["eng", ["🔧 Engineer", "🔧 Ingenieur"]], ["sci", ["🧪 Scientist", "🧪 Wissenschaftler"]], ["sher", "🤠 Sheriff"], ["jest", ["🃏 Jester", "🃏 Narr"]]]},
       {k: "bots", solo: true, l: ["Bots", "Bots"], d: 5, c: [[3, "3"], [5, "5"], [7, "7"]]},
       {k: "fill", online: true, l: ["Fill up with bots", "Mit Bots auffüllen"], d: 0, c: [[0, ["No", "Nein"]], [2, "+2"], [4, "+4"], [6, "+6"]]},
@@ -557,7 +558,7 @@
         const mu = PVoice.toggleMute(); toast(mu ? T("You're muted", "Du bist stumm") : T("Mic on", "Mikro an"), 1200); this.hud(); return; }
       if (x === "snd"){ QUIET = !QUIET; this.sndBtn(); if (!QUIET){ Haptic.go(10); this.sound("click"); } return; }
       if (x === "quit" || x === "leave"){ Haptic.go(15); return this.openPanel("quit"); }
-      if (x === "qyes"){ Haptic.go([20, 40, 20]); this.closePanel(); this.turnOut(() => { PNet.leave(); App.go("games"); }); return; }
+      if (x === "qyes"){ Haptic.go([20, 40, 20]); this.closePanel(); this.turnOut(() => { PNet.leave(); App.go("home"); }); return; }
       if (x === "tolobby"){ if (PNet.P && PNet.P.solo) return; return this.act({a: "tolobby"}); }
       if (x === "map") { this.mapOpen = !this.mapOpen; this.hud(); return; }
       if (x === "kill" && t.kill && this.left("kill") <= 0 && !(this.v.imp && this.left("chain") > 0)) return this.act({a: "kill", v: t.kill.id});
@@ -608,7 +609,7 @@
       sh.el.querySelectorAll("[data-m]").forEach(b => b.onclick = () => { sh.close(); if (b.dataset.m === "rot"){ PG.st.npPortrait = !PG.st.npPortrait; PG.persist(); this.rs(); return; }
         if (b.dataset.m === "full"){ PG.st.npNoFull = !PG.st.npNoFull; PG.persist(); if (PG.st.npNoFull) this.unfull(); else this.full(); return; }
         if (b.dataset.m === "lobby") this.sure(T("End the round for everyone?", "Runde für alle beenden?"), () => this.act({a: "lobby"}));
-        else this.sure(T("Really leave?", "Wirklich verlassen?"), () => { PNet.leave(); App.go("games"); }); });
+        else this.sure(T("Really leave?", "Wirklich verlassen?"), () => { PNet.leave(); App.go("home"); }); });
     },
     /* nobody leaves by accident: hold the button for a second */
     sure(title, fn){

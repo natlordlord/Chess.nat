@@ -938,7 +938,10 @@ const PARTS = {
   async now(browser){
     const a = await L.open(browser, "tester"), b = await L.open(browser, "mila");
     await b.evaluate(() => { PG.st.myName = "Mila"; App.go("lobby", {host: true, game: "imposter"}); }); await sleep(5500);
-    const row = (await L.table("chess_now", "user_id=eq." + ID.mila))[0]; ok(row && row.what && row.what.k === "party" && row.what.g === "imposter" && /^[a-z0-9]{5}$/.test(row.what.c || ""), "Mila öffnet eine Imposter-Lobby: ihr Status steht in der Datenbank", JSON.stringify(row && row.what));
+    /* a lobby is private until you invite someone (Nathan): opening it alone shows nothing to friends */
+    ok(!(await L.table("chess_now", "user_id=eq." + ID.mila)).length && !(await has(b, ".pg-pill")), "Mila allein in ihrer neuen Lobby: Freunde sehen nichts (privat, bis sie einlädt)");
+    await b.tap(".sgl-inv"); await sleep(600); await b.evaluate(() => document.querySelectorAll(".dsheet").forEach(e => e.remove())); await sleep(5500);
+    const row = (await L.table("chess_now", "user_id=eq." + ID.mila))[0]; ok(row && row.what && row.what.k === "party" && row.what.g === "imposter" && /^[a-z0-9]{5}$/.test(row.what.c || ""), "Mila öffnet „Einladen“: jetzt steht ihr Lobby-Status in der Datenbank", JSON.stringify(row && row.what));
     await a.tap('#tabbar [data-t="friends"]'); await sleep(1800);
     const fr = await txt(a, '#main .fr:has-text("Mila")'); ok(/In der Lobby: Imposter/.test(fr) && /Mitspielen/.test(fr), "Freunde-Liste zeigt bei Mila „In der Lobby: Imposter“ mit Knopf „Mitspielen“", fr.slice(0, 200)); await a.shot("now-freunde");
     ok(!/Lobby|Spielt gerade/.test(await txt(a, '#main .fr:has-text("Jonas")')), "bei Jonas steht nichts");
@@ -1123,18 +1126,20 @@ const PARTS = {
   async song(browser){
     const page = await L.open(browser, "tester");
     const shares = await page.evaluate(() => JSON.parse(JSON.stringify(PG._song.LVL)));
-    await page.evaluate(() => App.go("games")); await sleep(700);
-    ok(await has(page, '#main [data-g="song"]'), "„Song raten“ steht bei den Spielen");
-    const order = await page.$$eval("#main .pg-all .tile h3", x => x.map(y => y.innerText.trim()));
-    ok(order.indexOf("Song raten") >= 0 && order.indexOf("Song raten") <= 3, "„Song raten“ steht weit oben (Platz " + (order.indexOf("Song raten") + 1) + ")", order.join(" · "));
-    await page.tap('#main [data-g="song"]'); await page.waitForSelector(".sgl", {timeout: 6000}).catch(() => {}); await sleep(600);
-    ok(await page.evaluate(() => App.route === "lobby" && PNet.P && PNet.P.isHost && PNet.P.game === "song") && await has(page, ".sgl"), "ein Tipp auf „Song raten“ öffnet gleich die Lobby (kein Handy-weitergeben-Modus, kein Scrollen)");
+    await page.tap('#tabbar [data-t="games"]'); await page.waitForSelector(".sgl", {timeout: 6000}).catch(() => {}); await sleep(600);
+    ok(await page.evaluate(() => App.route === "lobby" && PNet.P && PNet.P.isHost && PNet.P.game === "song") && /Spielen/.test(await txt(page, '#tabbar [data-t="games"]')), "der Tab „Spielen“ ist gleich die Lobby, neu mit Song raten");
+    await page.tap('.sgl [data-x="game"]'); await sleep(500); const order = await page.$$eval(".dsheet [data-gm]", x => x.map(y => y.dataset.gm));
+    ok(order[0] === "song" && order.includes("chess") && order.includes("imposter") && order.includes("heads"), "Spiel wählen: Song raten zuerst, dazu Schach, Partyspiele und Spiele für ein Handy", order.join(", "));
+    await page.evaluate(() => document.querySelectorAll(".dsheet").forEach(e => e.remove()));
     const code = await page.evaluate(() => PNet.P.code);
-    await page.evaluate(() => App.go("games")); await sleep(500); await page.tap('#main [data-g="song"]'); await sleep(900);
-    ok(await page.evaluate(c => App.route === "lobby" && PNet.P && PNet.P.code === c, code), "nochmal auf „Song raten“: zurück in dieselbe Lobby, keine neue");
+    await page.evaluate(() => App.go("home")); await sleep(500); await page.tap('#tabbar [data-t="games"]'); await sleep(900);
+    ok(await page.evaluate(c => App.route === "lobby" && PNet.P && PNet.P.code !== c && PNet.P.game === "song", code), "allein und niemanden eingeladen: woanders hin schließt die Lobby, der Tab macht eine neue mit demselben Spiel");
+    await page.tap(".sgl-inv"); await sleep(500); await page.evaluate(() => document.querySelectorAll(".dsheet").forEach(e => e.remove())); const code2 = await page.evaluate(() => PNet.P.code);
+    await page.evaluate(() => App.go("home")); await sleep(500); ok(await has(page, ".pg-pill"), "nach „Einladen“ bleibt die Lobby, unten „Zurück zur Lobby“"); await page.tap('#tabbar [data-t="games"]'); await sleep(900);
+    ok(await page.evaluate(c => App.route === "lobby" && PNet.P && PNet.P.code === c, code2), "der Tab führt zurück in dieselbe Lobby");
     await page.evaluate(() => { PNet.leave(true); PG.st.last = "song"; App.go("party", {g: "song"}); }); await sleep(900);
-    ok(await page.evaluate(() => App.route === "lobby" && PNet.P && PNet.P.game === "song"), "auch der alte Weg (zuletzt gespieltes Spiel) führt in die Lobby");
-    await page.evaluate(() => { PNet.leave(true); App.go("games"); }); await sleep(400);
+    ok(await page.evaluate(() => App.route === "lobby" && PNet.P && PNet.P.game === "song"), "auch der alte Weg (Song raten an einem Handy) führt in die Lobby");
+    await page.evaluate(() => { PNet.leave(true); App.go("home"); }); await sleep(400);
     /* the wrong answers: never a song that is still to come, never shown first and played later; the song's language */
     const fair = await page.evaluate(async () => { const {Pool, langOf} = PG._song, P = Pool.make({genre: "own", own: "Queen, Nena, a-ha"}); P.used.clear(); await P.fill(6); const bad = [], shown = new Set(), n = P.songs.length, was = [], pos = [0, 0, 0, 0];
       for (let i = 0; i < n; i++){ const s = P.next(); if (!s) break; const N = x => x.toLowerCase().replace(/\s*\(.*\)$/, "");
@@ -1189,10 +1194,10 @@ const PARTS = {
     ok(/Oldie-Scanner/.test(tags[0].join()) && /Blitzmerker/.test(tags[0].join()) && /Musical-Experte/.test(tags[1].join()) && /Sekundenschnell/.test(tags[1].join()) && /Treffsicher/.test(tags[1].join()), "Rangliste: Titel wie „Oldie-Scanner“, „Musical-Experte“, „Blitzmerker“, „Treffsicher“", JSON.stringify(tags));
     ok(tags[2] === "0,5 s" && tags[3] === "12 s", "Zeiten: „0,5 s“, „12 s“", JSON.stringify(tags.slice(2)));
     /* the start screen shows the ranking */
-    await page.evaluate(() => App.go("games")); await sleep(500); await page.tap('#main [data-g="song"]'); await page.waitForSelector(".sgl", {timeout: 6000}).catch(() => {}); await sleep(500);
+    await page.evaluate(() => PG.openLobby("song")); await page.waitForSelector(".sgl", {timeout: 6000}).catch(() => {}); await sleep(500);
     await page.tap('.sgl [data-x="music"]'); await sleep(500);
     ok(/Rangliste/.test(await txt(page, ".sgl-hd")) && /Disney/.test(await txt(page, ".dsheet")) && /Musicals/.test(await txt(page, ".dsheet")), "Song raten: Lobby mit Rangliste, Disney und Musicals bei der Musik", (await txt(page, ".dsheet")).slice(0, 300));
-    await page.shot("song-start-rangliste"); await page.evaluate(() => { PNet.leave(true); App.go("games"); });
+    await page.shot("song-start-rangliste"); await page.evaluate(() => { PNet.leave(true); App.go("home"); });
     await page.close();
   },
   async songon(browser){
@@ -1215,9 +1220,9 @@ const PARTS = {
     const toLobby = async () => { await a.tap('[data-x="lobby"]').catch(() => {}); await sleep(300); if (await has(a, '[data-x="lobby"]')) await a.tap('[data-x="lobby"]').catch(() => {});
       await a.waitForSelector(".sgl", {timeout: 6000}).catch(() => {}); await b.waitForSelector(".sgl", {timeout: 6000}).catch(() => {}); await sleep(600); };
     const startAndPlay = async (sel) => { await go(); await a.waitForSelector(sel, {timeout: 12000}).catch(() => {}); await b.waitForSelector(sel, {timeout: 12000}).catch(() => {}); await sleep(2400); };
-    await a.evaluate(() => { const L2 = PG._song.LVL; L2.main = [.8, .2, 0]; L2.mid = [.6, .4, 0]; L2.fan = [.2, .8, 0]; App.go("games"); }); await sleep(600);
-    await a.tap('#main [data-g="song"]'); await sleep(1500);
-    ok(await a.evaluate(() => App.route === "lobby" && PNet.P && PNet.P.isHost && PNet.P.game === "song"), "ein Tipp auf „Song raten“ öffnet die Lobby");
+    await a.evaluate(() => { const L2 = PG._song.LVL; L2.main = [.8, .2, 0]; L2.mid = [.6, .4, 0]; L2.fan = [.2, .8, 0]; App.go("home"); }); await sleep(600);
+    await a.tap('#tabbar [data-t="games"]'); await sleep(1500);
+    ok(await a.evaluate(() => App.route === "lobby" && PNet.P && PNet.P.isHost && PNet.P.game === "song"), "der Tab „Spielen“ öffnet die Lobby mit Song raten");
     /* the lobby (Nathan): one screen without scrolling, the settings as tiles, inviting right there */
     let lob = await txt(a, "#main"); await a.shot("songon-lobby-allein");
     ok(await has(a, ".sgl") && !(await has(a, '[data-g="werwolf"]')) && /Spielmodus/i.test(lob) && /Party/.test(lob) && /Musik/i.test(lob) && /Rangliste/.test(lob), "eigene Song-Lobby: Spieler, Spielmodus, Musik, Rangliste – keine Liste aller Partyspiele", lob.slice(0, 300));
@@ -1405,8 +1410,47 @@ const PARTS = {
     b = await L.open(browser, "mila", {before: fakeAS}); await b.evaluate(c => { PG.st.myName = "Mila"; App.go("lobby", {join: c}); }, code); await sleep(3000);
     const ros = await a.evaluate(() => PNet.P.roster.map(r => r.name));
     ok(ros.length === 2 && ros.filter(n => /Mila/.test(n)).length === 1, "Mila kommt mit neu geöffneter App zurück: ihr alter Platz, kein zweiter „Mila“", JSON.stringify(ros));
-    await a.evaluate(() => { PNet.leave(true); App.go("games"); }); await b.evaluate(() => { PNet.leave(true); App.go("games"); });
+    await a.evaluate(() => { PNet.leave(true); App.go("home"); }); await b.evaluate(() => { PNet.leave(true); App.go("home"); });
     await clean([a, b], "Song raten online"); await a.context().close(); await b.context().close();
+  },
+
+  /* ---------- one lobby for every game (Nathan): the tab is the lobby, the host picks the game there (party games, chess,
+     games for one phone), everyone says "ready"; chess: two play live, the others watch ---------- */
+  async lobby(browser){
+    const a = await L.open(browser, "tester"), b = await L.open(browser, "mila"), c = await L.open(browser, "jonas");
+    await a.tap('#tabbar [data-t="games"]'); await a.waitForSelector(".sgl", {timeout: 6000}).catch(() => {}); await sleep(600);
+    /* another game: Imposter. Its settings are tiles too, a tap opens a card */
+    await a.tap('.sgl [data-x="game"]'); await sleep(500); await a.shot("lobby-spiele"); await a.tap('.dsheet [data-gm="imposter"]'); await sleep(800);
+    ok(/Imposter/.test(await txt(a, ".sgl-hd")) && await has(a, '.sgl [data-x="o:cat"]') && await has(a, '.sgl [data-x="o:imp"]'), "Spiel gewechselt: Imposter, seine Einstellungen als Kacheln", await txt(a, ".sgl"));
+    await a.tap('.sgl [data-x="o:time"]'); await sleep(500); const times = await a.$$eval(".dsheet [data-ov]", x => x.length); await a.locator(".dsheet [data-ov]").last().tap(); await sleep(500);
+    ok(times >= 3 && !(await has(a, ".dsheet")), "Einstellung als Karte: antippen, fertig (" + times + " zur Wahl)", String(times));
+    ok(await has(a, '.sgl [data-x="local"].sgl-alt'), "„Lieber an einem Handy“ gibt es für Spiele, die auch an einem Handy gehen");
+    const code = await a.evaluate(() => PNet.P.code);
+    for (const [p, n] of [[b, "Mila"], [c, "Jonas"]]) await p.evaluate(([cd, nm]) => { PG.st.myName = nm; App.go("lobby", {join: cd}); }, [code, n]);
+    await sleep(3000); await b.tap('.sgl [data-x="rdy"]'); await sleep(900);
+    ok(/Imposter/.test(await txt(b, ".sgl-hd")) && /✓ Bereit/.test(await txt(a, ".sgl-pls")) && /Warte auf Jonas/.test(await txt(a, ".sgl-foot")), "alle sehen dieselbe Lobby; Mila ist bereit, du wartest auf Jonas", await txt(a, ".sgl-foot"));
+    /* the host picks another game: everyone says "ready" again */
+    await a.tap('.sgl [data-x="game"]'); await sleep(500); await a.tap('.dsheet [data-gm="chess"]'); await sleep(1200);
+    ok(/Schach/.test(await txt(b, ".sgl-hd")) && !/✓/.test(await txt(b, '.sgl [data-x="rdy"]')) && !/✓ Bereit/.test(await txt(a, ".sgl-pls")), "neues Spiel (Schach): „Bereit“ gilt neu, auch bei Mila", await txt(b, ".sgl-foot"));
+    ok(/Nat Tester – Mila/.test(await txt(a, '.sgl [data-x="cwho"]')) && /schauen live zu/.test(await txt(a, '.sgl [data-x="cwho"]')), "Schach: wer spielt (du und Mila), die anderen schauen zu", await txt(a, '.sgl [data-x="cwho"]'));
+    await a.tap('.sgl [data-x="cwho"]'); await sleep(500); await a.locator('.dsheet [data-cp]', {hasText: "Mila"}).tap(); await sleep(200); await a.locator('.dsheet [data-cp]', {hasText: "Jonas"}).tap(); await sleep(200);
+    await a.tap(".dsheet [data-ok]"); await sleep(700); ok(/Nat Tester – Jonas/.test(await txt(a, '.sgl [data-x="cwho"]')), "wer spielt, lässt sich ändern: du gegen Jonas", await txt(a, '.sgl [data-x="cwho"]'));
+    await a.tap('.sgl [data-x="o:tc"]'); await sleep(500); await a.tap('.dsheet [data-ov="5+0"]'); await sleep(500); await a.shot("lobby-schach");
+    await b.tap('.sgl [data-x="rdy"]'); await c.tap('.sgl [data-x="rdy"]'); await a.waitForSelector('.sgl [data-x="go"]:not([disabled])', {timeout: 6000}).catch(() => {}); await a.tap('.sgl [data-x="go"]');
+    for (const p of [a, b, c]) await p.waitForFunction(() => App.route === "friend" && Views.friend.st && Views.friend.st.seat, null, {timeout: 12000}).catch(() => {});
+    const seat = p => p.evaluate(() => [App.route, Views.friend.st && Views.friend.st.seat, Views.friend.st && (Views.friend.st.tc || []).join("+")]), sa = await seat(a), sb2 = await seat(b), sc = await seat(c);
+    ok(sa[0] === "friend" && sc[0] === "friend" && ["w", "b"].includes(sa[1]) && ["w", "b"].includes(sc[1]) && sa[1] !== sc[1] && sb2[1] === "spec" && sa[2] === "5+0", "Start: du und Jonas spielen live (5 min), Mila schaut zu", JSON.stringify([sa, sb2, sc]));
+    ok(!(await has(b, ".pg-pill")), "über der Partie liegt kein „Zurück“-Knopf");
+    await b.shot("lobby-schach-zuschauen"); await sleep(8000);
+    await b.tap('#tabbar [data-t="games"]'); await sleep(1500);
+    ok(/Nat Tester – Jonas/.test(await txt(b, ".sgl-hd")) && /Schach/.test(await txt(b, ".sgl-hd")), "zurück über „Spielen“: die Lobby, oben die laufende Partie zum Ansehen", await txt(b, ".sgl-hd"));
+    await b.tap('.sgl [data-x="cwatch"]'); await sleep(2500); ok(await b.evaluate(() => App.route === "friend" && Views.friend.st && Views.friend.st.seat === "spec"), "ein Tipp darauf: Mila schaut wieder zu");
+    /* a game for one phone: the host starts it on their phone */
+    await a.tap('#tabbar [data-t="games"]'); await sleep(1500); await a.tap('.sgl [data-x="game"]'); await sleep(500); await a.tap('.dsheet [data-gm="heads"]'); await sleep(900);
+    ok(/Ein Handy/i.test(await txt(a, ".sgl-set")) && /Auf diesem Handy starten/.test(await txt(a, ".sgl-foot")), "Spiel für ein Handy (Stirnraten): „Auf diesem Handy starten“", await txt(a, ".sgl-foot"));
+    await a.tap('.sgl [data-x="local"]'); await sleep(900); ok(await a.evaluate(() => App.route === "party" && PG.st.last === "heads"), "startet Stirnraten auf deinem Handy");
+    for (const p of [a, b, c]) await p.evaluate(() => { if (PNet.P) PNet.leave(true); App.go("home"); });
+    await clean([a, b, c], "Eine Lobby für alle Spiele"); for (const p of [a, b, c]) await p.context().close();
   },
 
   /* ---------- promotions: a new tier for the first time, everyone hears it and can congratulate (Nathan, Nov 2026) ---------- */
