@@ -2937,7 +2937,7 @@ h1.h-title{letter-spacing:-.02em}
 <script src="config.js"></script>
 <script src="platform.js"></script>
 <script>
-const CHESSNAT_BUILD = "1795973924";
+const CHESSNAT_BUILD = "1795990657";
 /* ===== Languages: English is built in; German comes as a dictionary (data/i18n_de.json).
    Every text the app shows is translated the moment it lands on the page: exact sentences by lookup,
    sentences with names or numbers in them by pattern ("{0} won" → "{0} hat gewonnen").
@@ -6755,10 +6755,12 @@ const CLS = {
 };
 const CLS_ORDER = ["brilliant","great","best","excellent","good","book","inaccuracy","mistake","miss","blunder"];
 const winPct = cp => 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * clamp(cp, -1500, 1500))) - 1);
-/* accuracy like Lichess (Nat, Nov 2026: "80 % with two blunders can't be right"): every move gets its own accuracy from the
+/* accuracy like Lichess, made strict like Chess.com (Nat, Nov 2026: "80 % with two blunders can't be right", then "Go ja" for Chess.com
+   strictness; see STRICT_CP in classify): every move gets its own accuracy from the
    drop in winning chances; the game's accuracy is the average of a mean weighted by how sharp the position was and the
    harmonic mean, so one blunder pulls it down hard instead of disappearing in the average.
    wpW: White's winning chances for every position of the game, loss: the drop for every move (mover's view). */
+const STRICT_CP = 20;
 function accuracyGame(wpW, loss, color){
   const n = loss.length; if (!n) return {w: 100, b: 100};
   const ws = clamp(Math.floor(n / 10), 2, 8), win = wpW.slice(0, ws), wins = [];
@@ -6849,7 +6851,11 @@ Views.review = {
       if (hit < 0 && Math.abs(A.evals[i + 1]) >= 9000) after = A.evals[i + 1] * sg;
       const wpB = winPct(before), wpA = winPct(after); let loss = Math.max(0, wpB - wpA);
       if (uci === best) loss = 0;
-      losses[side].push(loss); all.push(loss);
+      losses[side].push(loss);
+      /* strict like Chess.com: also what the move cost in material terms (centipawns, capped at ±15 pawns), so a piece given
+         away still counts when the game was already lost – winning chances alone hardly move there. While you are still
+         clearly winning afterwards (3 pawns or more), only the winning chances count, as before */
+      const cl = Math.max(0, clamp(before, -1500, 1500) - clamp(after, -1500, 1500)); all.push(uci === best || after >= 300 ? (uci === best ? 0 : loss) : Math.max(loss, cl / STRICT_CP));
       let c;
       if (uci === best || loss < 1) c = "best";
       else if (loss < 2.5) c = "excellent";
