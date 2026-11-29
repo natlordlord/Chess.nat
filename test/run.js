@@ -864,7 +864,7 @@ const PARTS = {
       window.SpeechRecognition = window.webkitSpeechRecognition = SR;
       window.__hear = t => { const r = SR.cur; if (r && r.onresult) r.onresult({resultIndex: 0, results: Object.assign([Object.assign([{transcript: t, confidence: .9}], {isFinal: true})], {length: 1})}); };
     }});
-    await page.waitForSelector("#kcai"); await page.locator("#kcai").scrollIntoViewIfNeeded(); await page.shot("fragnat-start"); ok(/Frag Nat/.test(await txt(page, "#kcai")), "Kalorien-Start: Kachel „Frag Nat“ neben dem Haushalt");
+    await page.waitForSelector("#kcai"); await page.locator("#kcai").scrollIntoViewIfNeeded(); await page.shot("fragnat-start"); ok(/Frag Nat/.test(await txt(page, "#kcai")) && !(await has(page, ".kc-btns #kcai")), "Kalorien-Start: „Frag Nat“ als eigene Zeile unter den Kacheln");
     await page.tap("#kcai"); await page.waitForSelector("#kcaiq"); await sleep(400); await page.shot("fragnat-leer");
     let t = await txt(page, ".kc-aiov"); ok(/Warum stagniert mein Gewicht/.test(t) && /eingetragen wird nichts/.test(t), "leer: Startfragen zum Antippen und der Hinweis, was mit den Daten passiert", t.slice(0, 200));
     const n0 = (global.__aiChat || []).length;
@@ -1572,7 +1572,7 @@ const PARTS = {
     ok(await page.evaluate(() => Brief.letters.every(l => Brief._t.thumbW(l.thumb) >= 330)), "Vorschaubilder scharf (statt 230 jetzt mindestens 330 Pixel breit)", await page.evaluate(() => Brief.letters.map(l => Brief._t.thumbW(l.thumb)).join()));
     await page.locator(".bk-note").click().catch(() => {}); await sleep(900); await closeSheets(page); await sleep(300);
     /* the list: to do, the tabs, own icons instead of emojis */
-    ok(/84,50 € überweisen/.test(await txt(page, ".bk-todo")) && /in 5 Tagen fällig/.test(await txt(page, ".bk-todo")), "Zu erledigen: 84,50 € überweisen, in 5 Tagen", await txt(page, ".bk-todo")); await page.shot("brief-liste");
+    ok(/84,50 € überweisen/.test(await txt(page, ".bk-todo")) && /in [45] Tagen fällig/.test(await txt(page, ".bk-todo")), "Zu erledigen: 84,50 € überweisen, in 5 Tagen (kurz vor Mitternacht 4)", await txt(page, ".bk-todo")); await page.shot("brief-liste");
     await page.tap('[data-tb="folders"]'); await sleep(300); ok(/Krankenkasse & Gesundheit/.test(await txt(page, "#bkbody")) && await has(page, "#bkbody .bk-fh .bk-ic svg"), "Ordneransicht zeigt den Ordner mit Icon"); await page.shot("brief-ordner");
     await page.tap('[data-tb="labels"]'); await sleep(300); ok(/Beitrag/.test(await txt(page, "#bkbody")), "Labels zeigen die Schlagwörter"); await page.tap('[data-tb="new"]'); await sleep(300);
     const emo = await page.evaluate(() => (document.querySelector("#main").innerText.match(/\p{Extended_Pictographic}/gu) || []).join(""));
@@ -1646,6 +1646,25 @@ const PARTS = {
     await m1.goto(L.BASE + "/#brief"); await sleep(2000); ok(/Einkommensteuerbescheid/.test(await txt(m1, "#bkbody")), "Mila sieht den Brief");
     await clean(m1, "Briefkasten (Mila)"); await m1.context().close();
     await fetch(L.BASE + "/__fake/admin?u=" + ID.tester + "&on=0");
+  },
+
+  /* ---------- Brief scannen direkt im Kalorien-Tracker, für alle (Wunsch von Nat, 29.11.2026) ---------- */
+  async briefbox(browser){
+    const page = await L.open(browser, "mila"); await sleep(3500);
+    ok(!(await has(page, '#tabbar [data-t="brief"]')) && await has(page, '#tabbar [data-t="tipp"]'), "Mila hat noch keine Briefe: unten bleibt das Tippspiel");
+    await page.evaluate(() => App.go("kcal")); await page.waitForSelector("#kcbrief", {timeout: 8000}).catch(() => {}); await sleep(400);
+    ok(/Brief scannen/.test(await txt(page, ".kc-btns #kcbrief")) && !/Frag Nat/.test(await txt(page, ".kc-btns")) && await has(page, "#kcai"), "Kachel „Brief scannen“ statt „Frag Nat“, Frag Nat bleibt als Zeile darunter", await txt(page, ".kc-btns"));
+    await page.locator("#kcbrief").scrollIntoViewIfNeeded(); await page.shot("briefbox-kacheln");
+    await page.tap("#kcbrief"); await sleep(900);
+    ok(await has(page, ".bk-scan"), "ein Tipp: der Scanner ist offen");
+    if (await has(page, "#bkgo")) await page.tap("#bkgo"); await sleep(2200);
+    await page.tap("#bkshut"); await sleep(1500); await page.tap("#bkdone"); await sleep(400);
+    ok(!(await has(page, ".bk-scan")) && ["kcal", "home"].includes(await page.evaluate(() => App.route)) && await has(page, "#kcbrief"), "Fertig: zurück im Kalorien-Tracker, kein Warten", await page.evaluate(() => App.route));
+    await page.waitForSelector(".bk-note", {timeout: 15000}).catch(() => {}); await page.shot("briefbox-erfasst");
+    ok(/Neuer Brief erfasst/.test(await txt(page, ".bk-note")), "oben: „Neuer Brief erfasst“", await txt(page, ".bk-note"));
+    const L1 = await L.table("mail_letters"); ok(L1.length === 1 && L1[0].user_id === ID.mila && L1[0].state === "done", "Mila darf scannen (ohne Freischaltung), der Brief ist ihrer und gelesen", JSON.stringify(L1.map(l => [l.user_id === ID.mila, l.state])));
+    ok(await has(page, '#tabbar [data-t="brief"]'), "mit dem ersten Brief kommt unten der Tab „Briefe“");
+    await clean(page, "Brief-Kachel"); await page.context().close();
   },
 
   /* ---------- Benachrichtigungen einstellen (Wunsch von Nat): ankreuzen, gilt für alle Geräte, Pflicht-Arten nicht abschaltbar ---------- */

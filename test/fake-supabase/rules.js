@@ -57,7 +57,8 @@ module.exports = db => {
   const shopCan = (uid, l) => shopOwns(uid, l) || R.shop_members.some(m => m.list_id === l && m.user_id === uid);
   const isAdmin = uid => db.admins.includes(uid);
   /* Briefkasten: admins, who is in mail_access, and who already has letters */
-  const mailAllowed = u => !!u && (isAdmin(u) || R.mail_access.some(a => a.user_id === u) || R.mail_letters.some(l => l.user_id === u));
+  /* everyone signed in may scan; the tab comes with the old rule (admins, mail_access, who has letters) */
+  const mailAllowed = u => !!u, mailTab = u => !!u && (isAdmin(u) || R.mail_access.some(a => a.user_id === u) || R.mail_letters.some(l => l.user_id === u));
   const vec = t => { try { return JSON.parse(t); } catch(e) { return null; } };
   const own = col => ({all: (r, u) => r[col] === u});
   const T = () => true;
@@ -178,7 +179,7 @@ module.exports = db => {
       return "done"; },
     kcal_can_see: (u, a) => kcalCanSee(u, a.owner), shop_can: (u, a) => shopCan(u, a.l), shop_owns: (u, a) => shopOwns(u, a.l),
     news_is_admin: u => isAdmin(u), push_config: () => ({}), events_summary: () => [],
-    mail_allowed: u => mailAllowed(u),
+    mail_allowed: u => mailAllowed(u), mail_tab: u => mailTab(u),
     mail_search(u, {q, n}){ const v = vec(q); if (!u || !v) return []; const cos = (a, b) => { let s = 0, x = 0, y = 0; for (let i = 0; i < a.length; i++){ s += a[i] * (b[i] || 0); x += a[i] * a[i]; y += (b[i] || 0) * (b[i] || 0); } return s / (Math.sqrt(x * y) || 1); };
       return R.mail_letters.filter(l => l.user_id === u && l.emb).map(l => ({id: l.id, score: cos(v, vec(l.emb) || [])})).sort((a, b) => b.score - a.score).slice(0, Math.min(Math.max(n || 8, 1), 30)); },
     /* gelesen: der Push „Neuer Brief erfasst“ (die Attrappe merkt ihn sich nur, für die Tests) */

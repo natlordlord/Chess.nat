@@ -80,8 +80,12 @@
   const B = {
     letters: [], folders: [], jobs: [], loaded: false, allowed: null, fired: {},
     on(){ if (this.allowed == null) try { this.allowed = localStorage.getItem("chessnat-brief") === "1"; } catch(e) { this.allowed = false; } return !!this.allowed; },
-    async check(){ const c = sb(); if (!c || !meId()) return false; try { const {data, error} = await c.rpc("mail_allowed"); if (error) return this.on(); const was = this.on(); this.allowed = !!data;
-      try { localStorage.setItem("chessnat-brief", data ? "1" : "0"); } catch(e) {} if (was !== this.allowed && typeof renderTabs === "function") renderTabs(); if (this.allowed) this.sync(); return this.allowed; } catch(e) { return this.on(); } },
+    /* everyone signed in may scan (mail_allowed); the tab comes once you use the mailbox (mail_tab) */
+    async check(){ const c = sb(); if (!c || !meId()) return false; try { let {data, error} = await c.rpc("mail_tab"); if (error) ({data, error} = await c.rpc("mail_allowed")); if (error) return this.on();
+      const was = this.on(); this.allowed = !!data; try { localStorage.setItem("chessnat-brief", data ? "1" : "0"); } catch(e) {}
+      if (was !== this.allowed && typeof renderTabs === "function") renderTabs(); if (this.allowed) this.sync(); else Q.pump(); return this.allowed; } catch(e) { return this.on(); } },
+    /* the first letter: from now on the tab is there */
+    tabOn(){ if (this.allowed) return; this.allowed = true; try { localStorage.setItem("chessnat-brief", "1"); } catch(e) {} if (typeof renderTabs === "function") renderTabs(); },
     async load(){ const c = sb(); if (!c || !meId()) return;
       const [a, f] = await Promise.all([c.from("mail_letters").select(COLS).order("created_at", {ascending: false}).limit(2000), c.from("mail_folders").select("path,emoji,icon,about,created_at").order("path")]);
       if (a.error) throw a.error; this.letters = a.data || []; this.folders = f.data || []; this.jobs = await Q.mine().catch(() => this.jobs); this.loaded = true; },
@@ -150,7 +154,7 @@
         const row = {id: j.id, user_id: j.user, scanned_by: j.user, created_at: j.created_at, pages: j.pages, file_path: path, thumb: j.thumb, title: "Neuer Brief", folder: "Unsortiert", state: "queued", ai: {tries: 0}};
         const ins = await c.from("mail_letters").insert(row);
         if (ins.error && ins.error.code !== "23505") throw ins.error;
-        await this.del(j.id);
+        await this.del(j.id); B.tabOn();
         if (!B.letters.some(l => l.id === j.id)) B.letters.unshift(Object.assign({labels: [], updated_at: new Date().toISOString()}, row));
         read(j.id); return true;
       } catch(e){ j.err = String(e && e.message || e).slice(0, 120); B.jobs.forEach(x => { if (x.id === j.id) x.err = j.err; }); return false; }
@@ -284,7 +288,7 @@
 
   /* ---------- the scanner ---------- */
   const Scan = (() => {
-    let ov = null, video = null, stream = null, raf = 0, timer = 0, cv = null, pages = [], last = null, still = 0, busy = false, auto = true, sent = 0;
+    let ov = null, video = null, stream = null, raf = 0, timer = 0, cv = null, pages = [], last = null, still = 0, busy = false, auto = true, sent = 0, stay = false;
     const tip = () => { try { return localStorage.getItem("chessnat-brief-tip") !== "1"; } catch(e) { return true; } };
     function ui(){
       ov = document.createElement("div"); ov.className = "kc-ov-full bk-scan"; ov.setAttribute("data-notr", "");
@@ -307,7 +311,8 @@
     const hint = t => { const e = ov && ov.querySelector("#bkhint"); if (e) e.textContent = t; };
     const stack = () => { if (!ov) return; const b = ov.querySelector("#bkdone"); b.hidden = !pages.length && !sent; ov.querySelector("#bknext").hidden = !pages.length;
       ov.querySelector("#bkstack").innerHTML = pages.slice(-3).map((p, i, a) => `<img src="${p.thumb}" style="--i:${a.length - 1 - i}" alt="">`).join("") + (pages.length ? `<em>${pages.length}</em>` : sent ? `<span class="bk-sent">${svg(IC.check, 26, 3)}</span>` : ""); };
-    async function open(opt){ if (ov) return; pages = []; sent = 0; still = 0; last = null; busy = false; ui();
+    /* opt.stay: started from somewhere else (the box in the calorie tracker): afterwards you stay there, the note comes on top */
+    async function open(opt){ if (ov) return; pages = []; sent = 0; still = 0; last = null; busy = false; stay = !!(opt && opt.stay); ui();
       if (opt && opt.gallery){ ov.querySelector("#bkhow").hidden = true; ov.classList.add("nocam"); hint("Bilder aus der Galerie"); return gallery(true); }
       loadCv().then(w => { cv = w.cv; }).catch(() => {});
       try {
@@ -365,7 +370,7 @@
       hint(`Brief ${sent} ist unterwegs – der nächste`); }
     async function finish(){ const P = pages; pages = []; const n = sent + (P.length ? 1 : 0); stop(); if (ov){ ov.remove(); ov = null; }
       if (P.length) await Q.add(P);
-      if (n){ if (App.route !== "brief") App.go("brief"); say(n === 1 ? "Ich lese den Brief im Hintergrund und sage Bescheid" : `Ich lese die ${n} Briefe im Hintergrund und sage Bescheid`, 3200); } }
+      if (n){ if (!stay && App.route !== "brief") App.go("brief"); say(n === 1 ? "Ich lese den Brief im Hintergrund und sage Bescheid" : `Ich lese die ${n} Briefe im Hintergrund und sage Bescheid`, 3200); } }
     return {open, close, preload(){ loadCv().catch(() => {}); }, open_(){ return !!ov; }};
   })();
 
@@ -540,7 +545,7 @@
   /* after signing in: may this person use the mailbox? (the tab replaces the Tippspiel tab, Tippspiel moves to More) */
   const boot = () => { if (!meId()) return setTimeout(boot, 3000); B.check(); };
   setTimeout(boot, 1500);
-  let back = 0; document.addEventListener("visibilitychange", () => { if (document.hidden || !B.on() || Date.now() - back < 20000) return; back = Date.now(); B.sync(); });
+  let back = 0; document.addEventListener("visibilitychange", () => { if (document.hidden || !meId() || Date.now() - back < 20000) return; back = Date.now(); if (B.on()) B.sync(); else Q.pump(); });
   B.Scan = Scan; B.Q = Q; B._t = {pdf, findDoc, warp, enhance, whiten, hits, loadCv, jpegsOf, thumbW, viewer, read, sheet};
 
   const css = document.createElement("style");
