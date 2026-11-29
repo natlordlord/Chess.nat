@@ -1118,62 +1118,23 @@ const PARTS = {
     await clean(page, "Freunde-Reihenfolge"); await page.context().close();
   },
 
-  /* ---------- Song raten (Wunsch von Nathan): its own game, genre or own artists, type the answer (typos forgiven) or pick of four ---------- */
+  /* ---------- Song raten (Wunsch von Nathan): played together only. A tap on the game opens the lobby right away; the song
+     lists (fair wrong answers, how well known, Jahrgang) are checked here, the game itself in songon ---------- */
   async song(browser){
-    /* Safari's audio session, imitated: what the game tells the iPhone about its sound (silent switch) */
-    const fakeAS = () => { Object.defineProperty(navigator, "audioSession", {value: {_t: "auto", get type(){ return this._t; }, set type(v){ this._t = v; }}, configurable: true}); };
-    const page = await L.open(browser, "tester", {before: fakeAS}); let last = "";
-    page.on("request", r => { const m = /audio-ssl\.itunes\.apple\.com\/fake\/([^?]+)\.m4a/.exec(r.url()); if (m) last = decodeURIComponent(m[1]); });
-    /* the points are checked exactly: no connoisseur songs (+1) in between */
+    const page = await L.open(browser, "tester");
     const shares = await page.evaluate(() => JSON.parse(JSON.stringify(PG._song.LVL)));
-    await page.evaluate(() => { const L2 = PG._song.LVL; L2.main = [.8, .2, 0]; L2.mid = [.6, .4, 0]; L2.fan = [.2, .8, 0]; });
     await page.evaluate(() => App.go("games")); await sleep(700);
     ok(await has(page, '#main [data-g="song"]'), "„Song raten“ steht bei den Spielen");
-    const order = await page.$$eval("#main .pg-gt", x => x.map(b => b.querySelector("h3").innerText.trim()));
+    const order = await page.$$eval("#main .pg-all .tile h3", x => x.map(y => y.innerText.trim()));
     ok(order.indexOf("Song raten") >= 0 && order.indexOf("Song raten") <= 3, "„Song raten“ steht weit oben (Platz " + (order.indexOf("Song raten") + 1) + ")", order.join(" · "));
-    await page.tap('#main [data-g="song"]'); await sleep(700);
-    ok(/Genre/.test(await txt(page, "#main")) && await has(page, '[data-gn="y80"]'), "Einstellungen: Genres zur Wahl (u. a. 80er)");
-    ok(/Mainstream/.test(await txt(page, "#sgl")) && /Medium/.test(await txt(page, "#sgl")) && /Groupie/.test(await txt(page, "#sgl")), "„Wie bekannt“: Mainstream, Medium, Groupie", await txt(page, "#sgl"));
-    const gens = await page.$$eval("[data-gn]", x => x.map(b => b.dataset.gn));
-    ok(gens.length >= 22 && ["kpop", "latin", "rnb", "indie", "metal", "film", "xmas", "y60", "y20"].every(g => gens.includes(g)), "mehr Kategorien: " + gens.length + " (u. a. K-Pop, Latin, R&B, Indie, Metal, Film, Weihnachten, 60er/70er, 2020er)", gens.join(","));
-    /* a Spotify playlist: paste the link, the songs are read in */
-    await page.locator("#sgpl input").fill("https://open.spotify.com/playlist/pl1aaaaaaaaaaa?si=abc"); await page.locator("#sgpl button[type=submit]").tap(); await sleep(1500);
-    ok(/Nats Mix/.test(await txt(page, "#sgpl")) && /6 Songs/.test(await txt(page, "#sgpl")) && await has(page, '[data-gn="pl"].go'), "Spotify-Playlist per Link geladen (Nats Mix, 6 Songs) und gleich als Genre gewählt", await txt(page, "#sgpl")); await page.shot("song-playlist");
-    await page.tap('#sga [data-v="pick"]'); await page.tap('#sgr [data-v="3"]'); await page.tap('#sgc [data-v="10"]'); await page.tap("#sggo"); await page.waitForSelector("#sgplay", {timeout: 8000}).catch(() => {}); await sleep(400);
-    const PL1 = ["Bohemian Rhapsody", "Don't Stop Me Now", "Radio Ga Ga", "99 Luftballons", "Leuchtturm", "Irgendwie, irgendwo, irgendwann"];
-    ok(PL1.some(t => last.startsWith(t)), "die Songs kommen aus der Playlist („" + last + "“)", last);
-    await page.evaluate(() => App.go("games")); await sleep(400); await page.tap('#main [data-g="song"]'); await sleep(700);
-    await page.tap('[data-gn="own"]'); await sleep(300);
-    ok(await page.evaluate(() => document.activeElement && document.activeElement.id === "sgown"), "„Eigene Künstler“: das Feld ist sofort zum Tippen offen");
-    await page.keyboard.type("Queen", {delay: 15}); await page.tap('#sgr [data-v="3"]'); await page.tap('#sga [data-v="type"]'); await page.tap('#sgc [data-v="10"]'); await sleep(200);
-    ok(/Song-Bibliothek/.test(await txt(page, "#sga")) && /Immer länger/.test(await txt(page, "#sgc")), "Antworten: Song-Bibliothek oder 4 zur Auswahl; Reinhören auch „Immer länger“", (await txt(page, "#sga")) + " | " + (await txt(page, "#sgc")));
-    await page.tap("#sggo"); await page.waitForSelector("#sgplay", {timeout: 8000}).catch(() => {}); await sleep(400);
-    const audio = () => page.evaluate(() => { const a = PG.songSA.au; return {on: !a.paused, t: a.currentTime, src: decodeURIComponent(a.src || "")}; });
-    ok(!!last, "der Song lädt schon, während das Handy weitergegeben wird (vor dem Tippen)", last);
-    const play = async () => { await page.tap("#sgplay"); await sleep(500); };
-    await play(); await page.shot("song-frage");
-    ok(await page.evaluate(() => document.activeElement && document.activeElement.id === "sgt"), "Abspielen: das Suchfeld ist gleich offen (Tastatur)");
-    let au = await audio(); ok(au.on && au.t > .1 && au.t < 1.5 && au.src.includes(last), "der Song spielt sofort, ab der ersten Sekunde", JSON.stringify(au));
-    ok(await page.evaluate(() => navigator.audioSession.type === "playback"), "iPhone: der Song zählt als Musik, spielt also auch im Stummmodus", await page.evaluate(() => navigator.audioSession.type));
-    /* the right title with a typo and without "(Remastered …)", Enter without tapping a hit */
-    /* "Keep listening": goes on where the clip stopped */
-    await page.tap("#sgre"); await sleep(500); au = await audio(); ok(au.on && au.t > 9.9, "„Weiter hören“: geht da weiter, wo der Ausschnitt aufgehört hat (bei " + au.t.toFixed(1) + " s)", JSON.stringify(au));
-    /* "Search" on the keyboard only searches: nothing is locked in, the hits can be tapped */
-    const t1 = last, b1 = t1.replace(/\s*\(.*\)$/, ""); await page.tap("#sgt"); await page.keyboard.type(b1.slice(0, 5), {delay: 10}); await page.keyboard.press("Enter"); await sleep(900); await page.shot("song-suchen");
-    ok(await has(page, ".sg-sug") && !(await has(page, ".sg-ans")) && !(await page.$eval(".sg-sug", b => b.disabled)), "Enter („Suchen“) sucht nur: keine Antwort abgegeben, die Treffer lassen sich antippen", (await txt(page, "#main")).slice(0, 160));
-    await page.locator(".sg-sug", {hasText: b1}).first().tap(); await sleep(500); await page.shot("song-antwort");
-    ok(/\+1/.test(await txt(page, "#main")) && /✓/.test(await txt(page, "#main")), "Treffer angetippt: +1, richtiger Titel steht da", (await txt(page, "#main")).slice(0, 160));
-    /* the song library: a few letters, the song is listed, one tap */
-    await page.tap("#sgnx"); await sleep(400); await play(); const t2 = last, b2 = t2.replace(/\s*\(.*\)$/, "");
-    await page.keyboard.type(b2.slice(0, 4), {delay: 20}); await page.waitForSelector(".sg-sug", {timeout: 5000}).catch(() => {}); await sleep(200); await page.shot("song-bibliothek");
-    const sugs = await page.$$eval(".sg-sug", x => x.map(y => y.innerText.replace(/\s+/g, " ")));
-    ok(sugs.some(x => x.includes(b2) && /Queen/.test(x)), "Song-Bibliothek: nach 4 Buchstaben („" + b2.slice(0, 4) + "“) steht der Song mit Interpret da", JSON.stringify(sugs));
-    await page.locator(".sg-sug", {hasText: b2}).first().tap(); await sleep(500);
-    ok(/\+1/.test(await txt(page, "#main")) && /✓/.test(await txt(page, "#main")), "Song angetippt: zählt, +1", (await txt(page, "#main")).slice(0, 160));
-    await page.tap("#sgnx"); await sleep(400); await play(); ok(/Weiß nicht/.test(await txt(page, "#sgno")) && await page.evaluate(() => { const r = document.querySelector("#sgno").getBoundingClientRect(); return r.height >= 50 && r.width >= 140; }), "„Weiß nicht“ ist ein großer, klarer Knopf");
-    await page.tap("#sgno"); await sleep(400);
-    ok(/✗/.test(await txt(page, "#main")) && /\b0\b/.test(await txt(page, ".pg-name")), "„Weiß nicht“: 0 Punkte, die Lösung steht da"); await page.tap("#sgnx"); await sleep(600);
-    ok(/Ergebnis/i.test(await txt(page, "#main")) && /\b2\b/.test(await txt(page, ".pg-name")), "nach 3 Songs: Ergebnis 2 Punkte mit Liste der Songs", (await txt(page, "#main")).slice(0, 160)); await page.shot("song-ergebnis");
+    await page.tap('#main [data-g="song"]'); await page.waitForSelector(".sgl", {timeout: 6000}).catch(() => {}); await sleep(600);
+    ok(await page.evaluate(() => App.route === "lobby" && PNet.P && PNet.P.isHost && PNet.P.game === "song") && await has(page, ".sgl"), "ein Tipp auf „Song raten“ öffnet gleich die Lobby (kein Handy-weitergeben-Modus, kein Scrollen)");
+    const code = await page.evaluate(() => PNet.P.code);
+    await page.evaluate(() => App.go("games")); await sleep(500); await page.tap('#main [data-g="song"]'); await sleep(900);
+    ok(await page.evaluate(c => App.route === "lobby" && PNet.P && PNet.P.code === c, code), "nochmal auf „Song raten“: zurück in dieselbe Lobby, keine neue");
+    await page.evaluate(() => { PNet.leave(true); PG.st.last = "song"; App.go("party", {g: "song"}); }); await sleep(900);
+    ok(await page.evaluate(() => App.route === "lobby" && PNet.P && PNet.P.game === "song"), "auch der alte Weg (zuletzt gespieltes Spiel) führt in die Lobby");
+    await page.evaluate(() => { PNet.leave(true); App.go("games"); }); await sleep(400);
     /* the wrong answers: never a song that is still to come, never shown first and played later; the song's language */
     const fair = await page.evaluate(async () => { const {Pool, langOf} = PG._song, P = Pool.make({genre: "own", own: "Queen, Nena, a-ha"}); P.used.clear(); await P.fill(6); const bad = [], shown = new Set(), n = P.songs.length, was = [], pos = [0, 0, 0, 0];
       for (let i = 0; i < n; i++){ const s = P.next(); if (!s) break; const N = x => x.toLowerCase().replace(/\s*\(.*\)$/, "");
@@ -1203,27 +1164,6 @@ const PARTS = {
         n75, songs: P.songs.map(x => x.title + " " + x.year + " " + x.g) }; });
     ok(jg.n >= 250 && jg.win[0] === 2005 && jg.win[1] === 2022 && jg.sand && !jg.old.length, "Jahrgang 2001: " + jg.n + " Songs aus 2005–2022, dazu Sandstorm & Co. (YouTube), nichts, was davor nur damals lief", JSON.stringify(jg).slice(0, 300));
     ok(jg.n75 >= 200 && jg.songs.length >= 2 && jg.songs.every(x => / jg$/.test(x) && /19(79|8\d|9[0-6])/.test(x) && !/Bohemian/.test(x)), "Jahrgang 1975: die Songs kommen aus 1979–1996, mit ihrem Jahr (" + jg.songs.join(", ") + ")", JSON.stringify(jg.songs));
-    /* four to pick from, guessing the artist, longer and longer; two players take turns */
-    await page.tap("#sgset"); await sleep(500);
-    await page.tap('[data-gn="jg"]'); await sleep(300);
-    ok(await page.isVisible("#sgjg"), "Jahrgang gewählt: das Geburtsjahr lässt sich einstellen");
-    await page.selectOption("#sgjg", "1975"); await sleep(200); await page.shot("song-jahrgang");
-    ok(/Jahrgang 1975/.test(await txt(page, '[data-gn="jg"]')) && await page.evaluate(() => PG.opt("song", {}).jg === 1975), "Jahrgang 1975 steht auf der Kachel und bleibt gespeichert", await txt(page, '[data-gn="jg"]'));
-    await page.tap('[data-gn="y80"]'); await page.tap('#sgw [data-v="artist"]'); await page.tap('#sga [data-v="pick"]'); await page.tap('#sgc [data-v="up"]'); await sleep(200);
-    await page.locator("#sgp input").fill("Anna"); await page.locator("#sgp input").press("Enter"); await sleep(200); await page.locator("#sgp input").fill("Ben"); await page.locator("#sgp input").press("Enter"); await sleep(200);
-    await page.tap("#sggo"); await page.waitForSelector("#sgplay", {timeout: 8000}).catch(() => {}); await sleep(300);
-    ok(/Anna/.test(await txt(page, "#main")), "zwei Spieler: „Gib das Handy an Anna“", (await txt(page, "#main")).slice(0, 80));
-    await play(); const opts = await page.$$eval("[data-op]", b => b.map(x => x.innerText)); ok(opts.length === 4, "4 Interpreten zur Auswahl", JSON.stringify(opts));
-    await sleep(900); au = await audio(); ok(!au.on && /1 s/.test(await txt(page, "#sgstg")) && /Mehr hören: 2 s/.test(await txt(page, "#sgre")), "„Immer länger“: erst nur 1 Sekunde, dann „Mehr hören: 2 s“", JSON.stringify(au) + " " + (await txt(page, "#sgre")));
-    await page.tap("#sgre"); await sleep(400); au = await audio(); ok(au.on && au.t < 1, "Mehr hören: wieder von vorne, jetzt 2 Sekunden", JSON.stringify(au)); await page.shot("song-immer-laenger");
-    /* which artist: in the fixed list, the one whose song is playing */
-    const who = {"99 Luftballons": "Nena", "Irgendwie, irgendwo, irgendwann": "Nena", "Leuchtturm": "Nena", "Take On Me": "a-ha", "The Sun Always Shines on T.V.": "a-ha", "Hunting High and Low": "a-ha"}[last] || (last.match(/^(.*) Hit \d$/) || [])[1] || "Queen";
-    await page.locator("[data-op]", {hasText: who}).first().tap(); await sleep(400);
-    ok(/\+4/.test(await txt(page, "#main")) && /Anna/.test(await txt(page, "#main")) && /nach 2 s/.test(await txt(page, "#main")), "richtigen Interpreten nach 2 Sekunden angetippt: +4 für Anna (nach 1 s wären es 5)", (await txt(page, "#main")).slice(0, 160));
-    await page.tap("#sgnx"); await sleep(400); ok(/Ben/.test(await txt(page, "#main")), "danach ist Ben dran");
-    await play(); await page.tap("#sgno"); await sleep(400);
-    ok(/✗/.test(await txt(page, "#main")) && /\b0\b/.test(await txt(page, ".pg-name")), "„Weiß nicht“: 0 Punkte, die Lösung steht da", (await txt(page, "#main")).slice(0, 120));
-    await page.evaluate(() => App.go("games")); await sleep(400); ok(await page.evaluate(() => navigator.audioSession.type === "auto"), "raus aus dem Spiel: das iPhone entscheidet wieder selbst (Stummschalter gilt wieder)");
     await clean(page, "Song raten"); await page.context().close();
   },
 
@@ -1249,9 +1189,10 @@ const PARTS = {
     ok(/Oldie-Scanner/.test(tags[0].join()) && /Blitzmerker/.test(tags[0].join()) && /Musical-Experte/.test(tags[1].join()) && /Sekundenschnell/.test(tags[1].join()) && /Treffsicher/.test(tags[1].join()), "Rangliste: Titel wie „Oldie-Scanner“, „Musical-Experte“, „Blitzmerker“, „Treffsicher“", JSON.stringify(tags));
     ok(tags[2] === "0,5 s" && tags[3] === "12 s", "Zeiten: „0,5 s“, „12 s“", JSON.stringify(tags.slice(2)));
     /* the start screen shows the ranking */
-    await page.evaluate(() => App.go("party", {g: "song"})); await sleep(900);
-    ok(/Songraten-Rangliste/.test(await txt(page, "#main")) && /Disney/.test(await txt(page, "#sgg")) && /Musicals/.test(await txt(page, "#sgg")), "Song raten: Startseite mit Rangliste, Disney und Musicals bei den Genres", (await txt(page, "#sgg")).slice(0, 300));
-    await page.shot("song-start-rangliste");
+    await page.evaluate(() => App.go("games")); await sleep(500); await page.tap('#main [data-g="song"]'); await page.waitForSelector(".sgl", {timeout: 6000}).catch(() => {}); await sleep(500);
+    await page.tap('.sgl [data-x="music"]'); await sleep(500);
+    ok(/Rangliste/.test(await txt(page, ".sgl-hd")) && /Disney/.test(await txt(page, ".dsheet")) && /Musicals/.test(await txt(page, ".dsheet")), "Song raten: Lobby mit Rangliste, Disney und Musicals bei der Musik", (await txt(page, ".dsheet")).slice(0, 300));
+    await page.shot("song-start-rangliste"); await page.evaluate(() => { PNet.leave(true); App.go("games"); });
     await page.close();
   },
   async songon(browser){
@@ -1274,10 +1215,9 @@ const PARTS = {
     const toLobby = async () => { await a.tap('[data-x="lobby"]').catch(() => {}); await sleep(300); if (await has(a, '[data-x="lobby"]')) await a.tap('[data-x="lobby"]').catch(() => {});
       await a.waitForSelector(".sgl", {timeout: 6000}).catch(() => {}); await b.waitForSelector(".sgl", {timeout: 6000}).catch(() => {}); await sleep(600); };
     const startAndPlay = async (sel) => { await go(); await a.waitForSelector(sel, {timeout: 12000}).catch(() => {}); await b.waitForSelector(sel, {timeout: 12000}).catch(() => {}); await sleep(2400); };
-    await a.evaluate(() => { const L2 = PG._song.LVL; L2.main = [.8, .2, 0]; L2.mid = [.6, .4, 0]; L2.fan = [.2, .8, 0]; App.go("party", {g: "song"}); }); await sleep(600);
-    ok(await has(a, "#pgon"), "„Song raten“ hat „Online spielen“");
-    await a.tap("#pgon"); await sleep(1500);
-    ok(await a.evaluate(() => App.route === "lobby" && PNet.P && PNet.P.isHost && PNet.P.game === "song"), "Online spielen öffnet eine Lobby für Song raten");
+    await a.evaluate(() => { const L2 = PG._song.LVL; L2.main = [.8, .2, 0]; L2.mid = [.6, .4, 0]; L2.fan = [.2, .8, 0]; App.go("games"); }); await sleep(600);
+    await a.tap('#main [data-g="song"]'); await sleep(1500);
+    ok(await a.evaluate(() => App.route === "lobby" && PNet.P && PNet.P.isHost && PNet.P.game === "song"), "ein Tipp auf „Song raten“ öffnet die Lobby");
     /* the lobby (Nathan): one screen without scrolling, the settings as tiles, inviting right there */
     let lob = await txt(a, "#main"); await a.shot("songon-lobby-allein");
     ok(await has(a, ".sgl") && !(await has(a, '[data-g="werwolf"]')) && /Spielmodus/i.test(lob) && /Party/.test(lob) && /Musik/i.test(lob) && /Rangliste/.test(lob), "eigene Song-Lobby: Spieler, Spielmodus, Musik, Rangliste – keine Liste aller Partyspiele", lob.slice(0, 300));

@@ -384,7 +384,7 @@
   PG.songSA = SA; PG._song = {Pool, PlPool, langOf, LVL, Sing, Rank, secs, G, HITS, jgList, jgWin};   /* for the tests and for looking into it on a phone */
   /* the first tap in the song game wakes the player (not the voice chat buttons: the microphone comes first there) */
   document.addEventListener("pointerdown", e => { if (typeof App === "undefined" || !(App.route === "lobby" || App.route === "party") || (e.target && e.target.closest && e.target.closest("#lvoice,#lvx"))) return;
-    const P = typeof PNet !== "undefined" && PNet.P, song = App.route === "party" ? PG.st.last === "song" : !!(P && (P.game === "song" || (P.msg && P.msg.game === "song"))); if (song) SA.unlock(); }, true);
+    const P = typeof PNet !== "undefined" && PNet.P, song = !!(P && (P.game === "song" || (P.msg && P.msg.game === "song"))); if (song) SA.unlock(); }, true);
 
   /* ---------- the song library (like Spotify): type a few letters, Apple's search lists songs (or artists), one tap is your answer.
      "Search" on the keyboard only searches (and closes the keyboard); giving up is only the "No idea" button ---------- */
@@ -435,113 +435,11 @@
       const x = box.querySelector("[data-plx]"); if (x) x.onclick = () => { delete PG.st.songPl; PG.persist(); draw(); onChange && onChange(); }; };
     draw(); }
 
-  /* ================= one phone, passed around ================= */
+  /* ================= Song raten is played together (Nathan): a tap on the game opens the online lobby right away (core.js,
+     PG.online.song.direct); the old pass-the-phone version is gone ================= */
   PG.ART.song = ["🎵", "#B65CE0"];
-  PG.add({id: "song", icon: "music", name: ["Song Quiz", "Song raten"], tag: ["New", "Neu"], sub: ["Hear a clip, name the song.", "Kurz reinhören, Song erraten."], meta: ["1+ players · pick a genre", "1+ Spieler · Genre wählen"],
-    mount(ctx){
-      const o = PG.opt("song", {genre: "mix", what: "title", answer: "type", clip: 10, rounds: 5, own: "", lvl: "main", jg: 2000});
-      PG.onLeave(() => SA.stop());
-      /* quick start: a ready-made set of rules, one tap */
-      const PRE = {party: {what: "title", answer: "pick", clip: 10}, profi: {what: "both", answer: "type", clip: 10}, intro: {what: "title", answer: "pick", clip: "up"}};
-      const setup = () => {
-        ctx.stop(); SA.stop();
-        ctx.body.innerHTML = `${ctx.title("Song Quiz", "Song raten")}<p class="muted">${T("A few seconds of a song play. Find it in the song library or pick one of four. Pass the phone on, everyone gets their own songs.", "Ein paar Sekunden eines Songs laufen. Such ihn in der Song-Bibliothek oder tipp einen von vier an. Danach Handy weitergeben, jeder bekommt eigene Songs.")}</p>
-          <div class="unit"><h3>${T("Quick start", "Schnellstart")}</h3><div class="pg-pkg" id="sgpre">
-            <button class="pg-pk" data-pre="party"><span class="e">🎉</span><b>Party</b><small>${T("Pick one of four, 10 s", "4 zur Auswahl, 10 s")}</small></button>
-            <button class="pg-pk" data-pre="profi"><span class="e">🧠</span><b>${T("Pro", "Profi")}</b><small>${T("Title and artist from the library", "Titel und Interpret aus der Bibliothek")}</small></button>
-            <button class="pg-pk" data-pre="intro"><span class="e">⏱️</span><b>${T("Longer and longer", "Immer länger")}</b><small>${T("1 s, then 2, 3, 5, 10", "1 s, dann 2, 3, 5, 10")}</small></button></div></div>
-          <div class="unit"><h3>${T("Genre", "Genre")}</h3><div class="grid2" style="margin-top:8px" id="sgg"></div>
-            <div id="sgow" ${o.genre === "own" ? "" : "hidden"} style="margin-top:10px"><input type="text" id="sgown" maxlength="400" placeholder="${T("Artists, separated by commas", "Künstler, mit Komma getrennt")}" value="${h(o.own)}" autocomplete="off" enterkeyhint="done" style="width:100%"><p class="pg-sub">${T("e.g. Cro, Queen, Shakira", "z. B. Cro, Queen, Shakira")}</p></div>
-            <div id="sgjgw" ${o.genre === "jg" ? "" : "hidden"} style="margin-top:10px"><label class="pg-sub" style="display:flex;align-items:center;gap:10px;margin:0">${T("Born in", "Geboren")} ${jgSel(o.jg, 'id="sgjg"')}</label><p class="pg-sub">${T("The songs you grew up with: the hits of your childhood and teens, YouTube, TikTok and kids' TV.", "Die Songs, mit denen du groß geworden bist: Hits aus Kindheit und Jugend, YouTube, TikTok und Kinderfernsehen.")}</p></div>
-            <div id="sgpl" class="sg-plbox"></div></div>
-          <div class="unit"><h3>${T("How well known", "Wie bekannt")}</h3><div class="pg-pkg" id="sgl"></div></div>
-          <div class="unit"><h3>${T("What do you guess?", "Was wird geraten?")}</h3><div id="sgw"></div>
-            <h3 style="margin-top:14px">${T("Answer", "Antworten")}</h3><div id="sga"></div>
-            <h3 style="margin-top:14px">${T("Clip", "Reinhören")}</h3><div id="sgc"></div>
-            <h3 style="margin-top:14px">${T("Songs per player", "Songs pro Person")}</h3><div id="sgr"></div>
-            <button class="btn go big" id="sggo" style="margin-top:14px">${T("Start", "Los geht's")} 🎵</button></div>
-          <div class="unit" id="sgp"></div>${Rank.box(10)}`;
-        Rank.mount(ctx.body.querySelector(".sg-rkbox"), 10);
-        const gen = () => { const L = Object.entries(G).concat(myPl() ? [["pl", ["🎧", "Meine Playlist", "My playlist"]]] : []); if (o.genre === "pl" && !myPl()) o.genre = "mix";
-          $("#sgg").innerHTML = L.map(([k, g]) => `<button class="btn ${o.genre === k ? "go" : ""}" data-gn="${k}" style="justify-content:flex-start;gap:10px"><span style="font-size:22px">${g[0]}</span>${h(T(g[2], g[1]))}${k === "jg" && o.genre === "jg" ? " " + jgOf(o.jg) : ""}</button>`).join("");
-          $$("[data-gn]", ctx.body).forEach(b => b.onclick = () => { o.genre = b.dataset.gn; PG.persist(); gen(); $("#sgjgw").hidden = o.genre !== "jg"; const ow = $("#sgow"); ow.hidden = o.genre !== "own"; if (!ow.hidden){ const i = $("#sgown"); try { i.focus({preventScroll: true}); } catch(e) {} } }); };
-        gen(); plBox($("#sgpl"), () => { if (myPl()) o.genre = "pl"; PG.persist(); gen(); });
-        $("#sgown").oninput = e => { o.own = e.target.value.slice(0, 400); PG.persist(); };
-        $("#sgjg").onchange = e => { o.jg = jgOf(e.target.value); PG.persist(); gen(); };
-        /* the keyboard comes up from below: the field glides to the middle first, so it stays in sight */
-        $("#sgown").addEventListener("focus", e => setTimeout(() => { try { e.target.scrollIntoView({behavior: matchMedia("(prefers-reduced-motion:reduce)").matches ? "auto" : "smooth", block: "center"}); } catch(x) {} }, 60));
-        const ch = (id, items, k) => { const d = () => PG.choices($(id), items, o[k], v => { o[k] = v; PG.persist(); d(); }); d(); };
-        ch("#sgw", [["title", T("Title", "Titel")], ["artist", T("Artist", "Interpret")], ["both", T("Both", "Beides")]], "what");
-        ch("#sga", [["type", T("Song library", "Song-Bibliothek")], ["pick", T("Pick of 4", "4 zur Auswahl")]], "answer");
-        ch("#sgc", [[5, "5 s"], [10, "10 s"], [20, "20 s"], ["up", T("Longer and longer 1→10 s", "Immer länger 1→10 s")]], "clip");
-        ch("#sgr", [[3, "3"], [5, "5"], [10, "10"]], "rounds");
-        /* Mainstream: radio hits; Groupie: deep cuts for fans (best with your own artists, e.g. only Michael Jackson) */
-        const lv = () => { $("#sgl").innerHTML = LVLS.map(([k, l, d]) => `<button class="pg-pk ${(o.lvl || "main") === k ? "on" : ""}" data-lv="${k}"><b>${h(T(l[0], l[1]))}</b><small>${h(T(d[0], d[1]))}</small></button>`).join("");
-          $$("[data-lv]", ctx.body).forEach(b => b.onclick = () => { o.lvl = b.dataset.lv; PG.persist(); lv(); }); }; lv();
-        PG.playersUI($("#sgp"), {min: 0});
-        $$("[data-pre]", ctx.body).forEach(b => b.onclick = () => { Object.assign(o, PRE[b.dataset.pre]); PG.persist(); start(); });
-        $("#sggo").onclick = start;
-      };
-
-      const start = async () => {
-        if (o.genre === "own" && !list(o.own).length){ toast(T("Type a few artists first.", "Trag erst ein paar Künstler ein.")); const i = $("#sgown"); if (i) i.focus(); return; }
-        const names = PG.players().length ? PG.players() : [T("You", "Du")], pts = names.map(() => 0), log = [], total = names.length * o.rounds, up = o.clip === "up";
-        ctx.start(); ctx.body.innerHTML = `<div class="pg-stage"><div class="sg-eq on">${"<i></i>".repeat(5)}</div><p class="muted">${T("Picking songs…", "Songs werden ausgesucht…")}</p></div>`;
-        const P = o.genre === "pl" && myPl() ? PlPool.make(PG.shuffle(myPl().tracks.slice())) : Pool.make(o.genre === "pl" ? Object.assign({}, o, {genre: "mix"}) : o); await P.fill(6);
-        /* every song of these artists was played already: start over */
-        if (!P.songs.length && P.used.size && !P.fails){ P.used.clear(); PG.st[SEEN] = []; if (P.tried) P.tried.clear(); await P.fill(6); }
-        if (!P.songs.length){ ctx.stop(); ctx.body.innerHTML = `<div class="pg-stage"><p>${T("No songs found. Check the connection or pick other artists.", "Keine Songs gefunden. Verbindung prüfen oder andere Künstler wählen.")}</p><button class="btn go big" id="sgback">${T("Back", "Zurück")}</button></div>`; $("#sgback").onclick = setup; return; }
-        let turn = 0;
-        const next = () => { if (turn >= total) return end(); const who = turn % names.length, s2 = P.next();
-          if (!s2){ ctx.body.innerHTML = `<div class="pg-stage"><div class="sg-eq on">${"<i></i>".repeat(5)}</div><p class="muted">${T("Loading the next song…", "Nächster Song lädt…")}</p></div>`; P.fill(3).then(() => P.songs.length ? next() : end()); return; }
-          /* loaded while the phone is passed on: the tap plays it at once, from its first second */
-          SA.prep(s2.url);
-          ctx.body.innerHTML = `<div class="pg-stage">${names.length > 1 ? `<div class="pg-who">${T("Pass the phone to", "Gib das Handy an")}</div><div class="pg-name">${h(names[who])}</div>` : ""}
-            <p class="muted" style="margin:0">${T("Song", "Song")} ${Math.floor(turn / names.length) + 1} / ${o.rounds}${names.length > 1 ? "" : ` · ${pn(pts[0])}`}</p>
-            <button class="btn go big" id="sgplay" style="max-width:340px">▶ ${names.length > 1 ? T(`I'm ${h(names[who])}, play`, `Ich bin ${h(names[who])}, abspielen`) : T("Play", "Abspielen")}</button></div>`;
-          /* the tap that starts the song also opens the keyboard (the iPhone only allows both inside a tap) */
-          $("#sgplay").onclick = () => ask(s2, who); };
-        const ask = (s2, who) => {
-          const w = o.what, opts = o.answer === "pick" ? P.opts(s2, w, 4) : null; let done = false, stage = 0, heard = 0;
-          const secs = () => up ? STAGES[stage] : +o.clip || 10;
-          ctx.body.innerHTML = `<div class="sg-q"><div class="sg-top"><span class="muted">${names.length > 1 ? h(names[who]) + " · " : ""}${T("Song", "Song")} ${Math.floor(turn / names.length) + 1} / ${o.rounds}</span>${up ? "" : `<button class="btn ghost sm" id="sgagain" data-quiet>↻ ${T("From the start", "Von vorne")}</button>`}</div>
-            <div class="sg-eq on">${"<i></i>".repeat(5)}</div><div class="sg-bar"><i id="sgbar"></i></div>${up ? `<div class="sg-stg" id="sgstg"></div>` : ""}
-            ${s2.tier === "fan" ? `<p class="sg-fan">💎 ${T("For connoisseurs: +1 if you know it", "Kenner-Song: +1, wenn du ihn kennst")}</p>` : ""}
-            <p class="pg-say" style="margin:0">${w === "both" ? T("Title and artist?", "Titel und Interpret?") : w === "artist" ? T("Who sings?", "Wer singt?") : T("Which song?", "Welcher Song?")}</p>
-            ${opts ? `<div class="sg-opts">${opts.map((v, i) => `<button class="btn big" data-op="${i}">${h(v)}</button>`).join("")}</div>` : `<div id="sglib"></div>`}
-            <div class="sg-act"><button class="btn sg-skip" id="sgno"><span>🤷</span>${T("No idea", "Weiß nicht")}</button><button class="btn sg-more" id="sgre"></button></div></div>`;
-          const bar = $("#sgbar"), re = $("#sgre");
-          const go = (from) => { const L = secs(); SA.now(s2.url, L, from || 0); heard = (from || 0) + L; bar.style.transition = "none"; bar.style.width = "0%"; void bar.offsetWidth; bar.style.transition = `width ${L}s linear`; bar.style.width = "100%";
-            re.innerHTML = up ? (stage < STAGES.length - 1 ? `<span>▶</span>${T(`More: ${STAGES[stage + 1]} s`, `Mehr hören: ${STAGES[stage + 1]} s`)}` : `<span>↻</span>${T("Again", "Nochmal")}`) : heard < 29 ? `<span>▶</span>${T("Keep listening", "Weiter hören")}` : `<span>↻</span>${T("Again", "Nochmal")}`;
-            const sg = $("#sgstg"); if (sg) sg.innerHTML = STAGES.map((L2, k) => `<span class="${k <= stage ? "on" : ""}">${L2} s</span>`).join("") + `<small>${T(`Right now: ${STP[stage]} points`, `Jetzt richtig: ${STP[stage]} Punkte`)}</small>`; };
-          if (!opts) library($("#sglib"), w, ans => reveal(judge(w, ans, s2), w === "artist" ? ans.artist : w === "both" ? bare(ans.title) + " – " + ans.artist : bare(ans.title)));
-          go(0); re.onclick = () => { Sound.tap(); if (up){ if (stage < STAGES.length - 1) stage++; go(0); } else if (heard < 29) go(heard); else go(0); };
-          const ag = $("#sgagain"); if (ag) ag.onclick = () => { Sound.tap(); go(0); };
-          const reveal = (got, said) => { if (done) return; done = true; const k = got.filter(Boolean).length, gain = (up ? Math.round(k / got.length * STP[stage]) : k) + (k && s2.tier === "fan" ? 1 : 0); pts[who] += gain; log.push({s: s2, who, got, gain});
-            /* a sound must never stop the answer (Nathan, Nov 2026: tapped "Rasputin", it clicked, nothing happened) */
-            try { if (gain) Sound.xp ? Sound.xp() : Sound.right(); else Sound.wrong(); } catch(e) {} PG.vib(gain ? 40 : [20, 30, 20]);
-            /* the rest of the clip plays while you see the answer */
-            SA.rest(s2.url);
-            const mark = ok => `<b class="sg-mk ${ok ? "ok" : ""}">${ok ? "✓" : "✗"}</b>`;
-            ctx.body.innerHTML = `<div class="pg-stage pg-pop"><div class="sg-ans">${s2.art ? `<img src="${h(s2.art)}" alt="" width="100" height="100">` : `<span class="sg-noart">🎵</span>`}<div>
-                <div class="sg-t">${w !== "artist" ? mark(got[0]) : ""}${h(s2.title)}</div><div class="sg-a">${w === "artist" ? mark(got[0]) : w === "both" ? mark(got[1]) : ""}${h(s2.artist)}${s2.year ? ` · ${h(s2.year)}` : ""}</div></div></div>
-              ${said ? `<p class="muted" style="margin:0">${T("Your answer", "Deine Antwort")}: ${h(said)}</p>` : ""}
-              <div class="pg-name" style="font-size:40px">${gain ? "+" + gain : "0"}</div><p class="muted" style="margin:0">${names.length > 1 ? h(names[who]) + ": " : ""}${pn(pts[who])}${up && gain ? ` · ${T("after", "nach")} ${STAGES[stage]} s` : ""}</p>
-              <button class="btn go big" id="sgnx" style="max-width:340px">${turn + 1 >= total ? T("Results", "Ergebnis") : T("Next song", "Nächster Song")}</button></div>`;
-            $("#sgnx").onclick = () => { SA.stop(); turn++; next(); }; ctx.top(); };
-          if (opts) $$("[data-op]", ctx.body).forEach(b => b.onclick = () => { const v = opts[+b.dataset.op], r = N(v) === N(valOf(w, s2)); reveal(w === "both" ? [r, r] : [r], v); });
-          $("#sgno").onclick = () => { try { document.activeElement.blur(); } catch(e) {} reveal(w === "both" ? [false, false] : [false], ""); };
-        };
-        const end = () => { ctx.stop(); SA.stop(); const best = Math.max(...pts); if (best > 0) PG.cheer(best >= o.rounds ? 4 : 2);
-          ctx.body.innerHTML = `<div class="pg-stage pg-pop"><div class="pg-big" style="min-height:0"><span class="k">${T("Result", "Ergebnis")}</span>${names.length > 1 ? `<div class="pg-name">${h(names[pts.indexOf(best)])}</div><p class="muted" style="margin:0">${T("wins", "gewinnt")}</p>` : `<div class="pg-name" style="font-size:64px">${pts[0]}</div><p class="muted" style="margin:0">${pts[0] === 1 ? T("point", "Punkt") : T("points", "Punkte")}</p>`}</div>
-            ${names.length > 1 ? `<div class="unit" style="width:100%;text-align:left">${PG.scoreList(names, pts)}</div>` : ""}
-            <div class="unit" style="width:100%;text-align:left"><div class="list">${log.map(l => `<div class="li">${l.s.art ? `<img src="${h(l.s.art)}" alt="" width="36" height="36" style="border-radius:6px">` : ""}<div class="grow"><div class="t">${h(l.s.title)}</div><div class="s">${h(l.s.artist)}${names.length > 1 ? " · " + h(names[l.who]) : ""}</div></div><b style="color:${l.gain ? "var(--go-hi)" : "var(--dim)"}">${l.gain ? "+" + l.gain : "–"}</b></div>`).join("")}</div></div>
-            <button class="btn go big" id="sgag" style="max-width:340px">${T("Play again", "Nochmal")}</button><button class="btn ghost" id="sgset">${T("Genre & settings", "Genre & Einstellungen")}</button></div>`;
-          $("#sgag").onclick = start; $("#sgset").onclick = setup; };
-        next();
-      };
-      setup();
-    }});
+  PG.add({id: "song", icon: "music", name: ["Song Quiz", "Song raten"], tag: ["New", "Neu"], sub: ["Hear a clip, name the song.", "Kurz reinhören, Song erraten."], meta: ["2+ players · everyone on their own phone", "2+ Spieler · jeder mit eigenem Handy"],
+    mount(){ setTimeout(() => PG.openLobby("song"), 0); }});
 
   /* ================= Online: everyone on their own phone, the host's phone runs it =================
      Game modes as ready-made packages (like a mode in League of Legends): Party, Pro, Longer and longer, Buzzer, Timeline, Music
@@ -623,7 +521,7 @@
     const ANS = [["pick", ["Pick of 4", "4 zur Auswahl"]], ["pick6", ["Pick of 6", "6 zur Auswahl"]], ["type", ["Song library", "Song-Bibliothek"]], ["mixed", ["Mixed", "Gemischt"]]];
     const CLIP = [[5, "5 s"], [10, "10 s"], [20, "20 s"], ["full", ["Whole song", "Ganzer Song"]], ["up", ["Longer and longer 1→10 s", "Immer länger 1→10 s"]]];
     const isC = o => o.pkg === "custom";
-    PG.online.song = {min: 2, max: 24, note: ["Every phone plays the song at the same moment: turn the sound up. Voice chat: the 🎙 at the top.", "Jedes Handy spielt den Song im selben Moment: Ton laut machen. Sprachchat: das 🎙 oben."],
+    PG.online.song = {min: 2, max: 24, direct: true, note: ["Every phone plays the song at the same moment: turn the sound up. Voice chat: the 🎙 at the top.", "Jedes Handy spielt den Song im selben Moment: Ton laut machen. Sprachchat: das 🎙 oben."],
       opts: [{k: "pkg", l: ["Game mode", "Spielmodus"], d: "party", cards: 1, c: () => Object.entries(PKG).map(([k, p]) => [k, p.n, p.d, p.e]).concat(saved().map(x => ["c:" + x.name, x.name, ["Saved by you", "Von dir gespeichert"], "⭐"]))},
         {k: "genre", l: ["Music", "Musik"], d: "wish", show: o => cfgOf(o).what !== "whose", c: () => [["wish", ["🎁 Everyone wishes", "🎁 Jeder wünscht sich was"]]].concat(Object.entries(G).map(([k, g]) => [k, [g[0] + " " + g[2], g[0] + " " + g[1]]]))},
         {k: "lvl", l: ["How well known", "Wie bekannt"], d: "main", cards: 1, show: o => cfgOf(o).what !== "whose", c: () => LVLS.map(([k, l, d]) => [k, l, d, ""])},

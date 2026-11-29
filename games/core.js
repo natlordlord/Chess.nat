@@ -230,16 +230,21 @@ Views.games = {
       <div class="tiles pg-all" data-notr style="margin-top:12px">${list.join("")}</div>
       <div class="pg-code" data-notr><button class="btn ghost" data-lobby>${icon("users", 18)} ${open ? T("Back to your lobby", "Zurück zur Lobby") + " · " + h(PNet.P.code.toUpperCase()) : T("Join with a code", "Mit Code beitreten")}</button></div></div>`;
     $$("[data-go]", main).forEach(b => b.onclick = () => { Sound.tap(); App.go(b.dataset.go); });
-    $$("[data-g]", main).forEach(b => b.onclick = () => { Sound.tap(); App.go("party", {g: b.dataset.g}); });
+    $$("[data-g]", main).forEach(b => b.onclick = () => { Sound.tap(); const e = PG.online && PG.online[b.dataset.g]; if (e && e.direct) return PG.openLobby(b.dataset.g); App.go("party", {g: b.dataset.g}); });
     const lb = main.querySelector("[data-lobby]"); if (lb) lb.onclick = () => { Sound.tap(); App.go("lobby"); };
   }
 };
 
 /* ===== One party game ===== */
+/* a game that is only played together (Song raten): straight into a lobby. Already in one: back there (as host, with this game) */
+PG.openLobby = g => { const P = typeof PNet !== "undefined" && PNet.P;
+  if (P && !P.solo){ if (P.isHost && !P.G && P.game !== g) PNet.setGame(g); App.go("lobby"); return; }
+  App.go("lobby", {host: true, game: g}); };
 Views.party = {
   mount(main, arg){
     const {T} = PG; const id = (arg && arg.g) || PG.st.last; const g = PG.games.find(x => x.id === id);
     if (!g){ setTimeout(() => App.go("games"), 0); return; }
+    if (PG.online && PG.online[g.id] && PG.online[g.id].direct){ setTimeout(() => PG.openLobby(g.id), 0); return; }
     PG.st.last = g.id; PG.persist(); PG.running = false;
     main.innerHTML = `<div class="page pg" data-notr style="max-width:640px"><button class="btn ghost sm" id="pgback">← ${T("Games", "Spiele")}</button>${PG.online && PG.online[g.id] && g.id !== "natposter" ? `<button class="unit pg-onl" id="pgon"><span class="pg-onl-i">📱📱📱</span><span style="flex:1;text-align:left"><b>${T("Everyone on their own phone", "Jeder mit eigenem Handy")}</b><small>${T("Open a lobby and invite your friends", "Lobby öffnen und Freunde einladen")}</small></span>${icon("users", 22)}</button>` : ""}<div id="pgbody"></div></div>`;
     const body = $("#pgbody", main), back = $("#pgback", main), onl = $("#pgon", main);
