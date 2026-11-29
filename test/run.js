@@ -1399,7 +1399,15 @@ const PARTS = {
     await toLobby();
     /* the year */
     await a.evaluate(() => { PNet.setOpt("pkg", "jahr"); PNet.setOpt("genre", "y80"); PNet.setOpt("rounds", 5); }); await sleep(500);
+    /* Mila's phone gets no sound (the clip never arrives): it tries once more, then shows "Tap to listen", and it's in the logs */
+    await a.evaluate(() => Track.flush()); await b.evaluate(() => Track.flush()); await sleep(800);
+    const ns0 = await L.table("chess_events", "name=eq.nosound"); ok(!ns0.length, "bis hierhin lief jeder Song mit Ton – kein „kein Ton“-Eintrag", JSON.stringify(ns0.slice(0, 2)));
+    const hang = () => {}; await b.route(/audio-ssl\.itunes\.apple\.com\/fake\//, hang);
     await startAndPlay('.sg-form input[data-in="y"]');
+    await b.waitForSelector('[data-x="hear"]:not([hidden])', {timeout: 9000}).catch(() => {}); await b.evaluate(() => Track.flush()); await sleep(800);
+    const ns = (await L.table("chess_events", "name=eq.nosound")).filter(x => x.user_id === ID.mila);
+    ok(await b.isVisible('[data-x="hear"]') && ns.length >= 1 && ns[0].meta && /stall|error/.test(ns[0].meta.why), "kein Ton bei Mila: nach einem zweiten Versuch „Tippen zum Hören“, und es steht im Log (" + (ns[0] && ns[0].meta && ns[0].meta.why) + ")", JSON.stringify({hear: await b.isVisible('[data-x="hear"]'), ns: ns.slice(0, 2)}));
+    await b.unroute(/audio-ssl\.itunes\.apple\.com\/fake\//, hang);
     ok(await has(b, '.sg-form input[data-in="y"][inputmode="numeric"]'), "„Jahr raten“: ein Zahlenfeld zum Schätzen");
     await a.locator('.sg-form input[data-in="y"]').fill("1985"); await a.locator('.sg-form input[data-in="y"]').press("Enter"); await b.locator('.sg-form input[data-in="y"]').fill("1950"); await b.locator('.sg-form input[data-in="y"]').press("Enter");
     await a.waitForSelector(".sg-ans", {timeout: 6000}).catch(() => {}); await sleep(300); const yr = await txt(a, "#main");

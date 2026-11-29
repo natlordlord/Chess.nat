@@ -303,17 +303,27 @@
   /* ---------- one player for every clip. It is loaded ahead (while the phone is passed on, or during the 3-2-1), and every clip starts
      at its first second (or where the last part stopped): the clip's time only starts counting once the sound really plays.
      The iPhone only plays sound a tap started: the first tap in the game wakes the player; it counts as music (plays on silent too) ---------- */
-  const SA = (() => { const au = new Audio(); au.preload = "auto"; au.setAttribute("playsinline", ""); let ok = false, key = null, tok = 0, stopT = 0, starts = [], dl = 0, dlWant = 0, dlT = 0, cur = null;
+  const SA = (() => { const au = new Audio(); au.preload = "auto"; au.setAttribute("playsinline", ""); let ok = false, key = null, tok = 0, stopT = 0, wdT = 0, att = 0, starts = [], dl = 0, dlWant = 0, dlT = 0, cur = null;
     try { au.preservesPitch = true; au.webkitPreservesPitch = true; au.mozPreservesPitch = true; } catch(e) {}
     const silent = (() => { const n = 1600, b = new Uint8Array(44 + n), dv = new DataView(b.buffer), w = (o2, str) => [...str].forEach((ch, i) => { b[o2 + i] = ch.charCodeAt(0); });
       w(0, "RIFF"); dv.setUint32(4, 36 + n, true); w(8, "WAVEfmt "); dv.setUint32(16, 16, true); dv.setUint16(20, 1, true); dv.setUint16(22, 1, true); dv.setUint32(24, 8000, true); dv.setUint32(28, 8000, true); dv.setUint16(32, 1, true); dv.setUint16(34, 8, true); w(36, "data"); dv.setUint32(40, n, true); b.fill(128, 44);
       let bin = ""; b.forEach(x => { bin += String.fromCharCode(x); }); return "data:audio/wav;base64," + btoa(bin); })();
     const music = on => { try { if (PG.audio) PG.audio.music(on); } catch(e) {} };
-    const halt = () => { starts.forEach(clearTimeout); starts = []; clearTimeout(stopT); };
-    const go = (k, url, secs, onNeed, from) => { if (key !== k) return; music(true); clearTimeout(stopT);
-      const arm = () => { au.removeEventListener("playing", arm); if (key !== k) return; clearTimeout(stopT); if (secs) stopT = setTimeout(() => { if (key === k) try { au.pause(); } catch(e) {} }, secs * 1000); };
+    const halt = () => { starts.forEach(clearTimeout); starts = []; clearTimeout(stopT); clearTimeout(wdT); };
+    /* a clip that stayed silent goes into the logs (Nathan: "manchmal kein Sound"), with why: blocked by the phone, didn't load, stalled */
+    const noSound = (why, url) => { try { if (typeof Track !== "undefined") Track.push("song", "nosound", {why: String(why || "").slice(0, 24), host: (/^https:\/\/([^/]+)/.exec(url || "") || [])[1] || "", vis: document.visibilityState, voice: typeof PVoice !== "undefined" && !!PVoice.on, as: (PG.audio && PG.audio.type) || ""}); } catch(e) {} };
+    const go = (k, url, secs, onNeed, from, again) => { if (key !== k) return; music(true); clearTimeout(stopT); clearTimeout(wdT); const me = ++att; let heard = false;
+      /* only the newest try counts: an older one that gets aborted by the fresh load says nothing */
+      const live = () => key === k && me === att;
+      const arm = () => { heard = true; au.removeEventListener("playing", arm); if (!live()) return; clearTimeout(wdT); clearTimeout(stopT); if (secs) stopT = setTimeout(() => { if (key === k) try { au.pause(); } catch(e) {} }, secs * 1000); };
+      /* no sound within 2.5 s (the clip didn't load or the phone stalled): once more, freshly loaded; still nothing: "Tap to listen" */
+      const fail = why => { if (!live() || heard) return; clearTimeout(wdT); au.removeEventListener("playing", arm);
+        /* still loading (slow network): wait once more without starting the download anew; broken: load it fresh */
+        if (!again){ if (au.error || au.networkState !== 2) try { au.src = url; au.load(); } catch(e) {} return go(k, url, secs, onNeed, from, true); }
+        noSound(why, url); onNeed && onNeed(); };
       try { au.pause(); au.muted = false; if (au.src !== url) au.src = url; try { au.currentTime = from || 0; } catch(e) {} au.addEventListener("playing", arm);
-        Promise.resolve(au.play()).then(() => { ok = true; }).catch(e => { au.removeEventListener("playing", arm); if (key === k && (!e || e.name === "NotAllowedError")) onNeed && onNeed(); }); }
+        Promise.resolve(au.play()).then(() => { ok = true; }).catch(e => { if (!live() || heard) return; if (!e || e.name === "NotAllowedError"){ clearTimeout(wdT); au.removeEventListener("playing", arm); noSound("blocked", url); onNeed && onNeed(); } else if (e.name !== "AbortError") fail(e.name || "error"); });
+        wdT = setTimeout(() => fail(au.error ? "error" + au.error.code : "stall"), 2500); }
       catch(e) { onNeed && onNeed(); } };
     /* parts still to come start on time; one that is already running (a phone that came in late) starts now, where it is */
     /* dl: how much later this phone plays than planned, while someone else sings along (see Sing) */
