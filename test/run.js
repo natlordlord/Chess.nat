@@ -511,7 +511,13 @@ const PARTS = {
     /* a photo of the plate (Idee von Adri): the camera opens, the AI sees the food, "Passt" enters it */
     { const n0 = (await meals("tester")).length, png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
       const fc = a.waitForEvent("filechooser", {timeout: 5000}).catch(() => null); await a.tap("#main [data-kc-photo]"); const ch = await fc;
-      ok(!!ch, "Foto-Knopf öffnet sofort die Kamera"); if (ch) await ch.setFiles({name: "teller.png", mimeType: "image/png", buffer: png});
+      ok(!(await has(a, ".kc-voice")), "Foto-Knopf: hinter der Kamera steht nicht das Sprechen-Fenster");
+      ok(!!ch && await a.evaluate(() => { const i = document.getElementById("kclabf"); return !!i && i.getAttribute("capture") === "environment"; }), "Foto-Knopf öffnet sofort die Kamera (Wunsch von Nat)"); if (ch) await ch.setFiles([]);
+      await sleep(400); await closeSheets(a); await a.evaluate(() => { const o = document.querySelector(".kc-voice [data-x]"); if (o) o.click(); }); await sleep(300);
+      ok(await has(a, "#main [data-kc-gal]"), "neben dem Foto-Knopf steht ein eigener Knopf „Galerie“");
+      const fg = a.waitForEvent("filechooser", {timeout: 5000}).catch(() => null); await a.tap("#main [data-kc-gal]"); const ch2 = await fg;
+      ok(!(await has(a, ".kc-voice")), "Galerie-Knopf: hinter der Auswahl steht nicht das Sprechen-Fenster (Wunsch von Nat)");
+      ok(!!ch2 && await a.evaluate(() => { const i = document.getElementById("kclabf"); return !!i && !i.hasAttribute("capture"); }), "Galerie-Knopf: Bild aus der Galerie (Idee von Adri), ohne Kamera"); if (ch2) await ch2.setFiles({name: "teller.png", mimeType: "image/png", buffer: png});
       await a.waitForSelector(".dsheet [data-commit]", {timeout: 8000}).catch(() => {}); const st = await txt(a, ".dsheet"); await a.shot("kcal-foto-essen");
       ok(/Spaghetti Bolognese/.test(st) && /560/.test(st), "Foto vom Teller: die KI erkennt Spaghetti Bolognese, 560 kcal, erst „Passt“ speichert", st.slice(0, 160));
       if (await has(a, ".dsheet [data-commit]")) await a.tap(".dsheet [data-commit]"); for (let i = 0; i < 30 && (await meals("tester")).length === n0; i++) await sleep(200);
@@ -906,7 +912,7 @@ const PARTS = {
       window.SpeechRecognition = window.webkitSpeechRecognition = SR;
       window.__hear = t => { const r = SR.cur; if (r && r.onresult) r.onresult({resultIndex: 0, results: Object.assign([Object.assign([{transcript: t, confidence: .9}], {isFinal: true})], {length: 1})}); };
     }});
-    await page.waitForSelector("#kcai"); await page.locator("#kcai").scrollIntoViewIfNeeded(); await page.shot("fragnat-start"); ok(/Frag Nat/.test(await txt(page, "#kcai")), "Kalorien-Start: Kachel „Frag Nat“ neben dem Haushalt");
+    await page.waitForSelector("#kcai"); await page.locator("#kcai").scrollIntoViewIfNeeded(); await page.shot("fragnat-start"); ok(/Frag Nat/.test(await txt(page, "#kcai")) && !(await has(page, ".kc-btns #kcai")), "Kalorien-Start: „Frag Nat“ als eigene Zeile unter den Kacheln");
     await page.tap("#kcai"); await page.waitForSelector("#kcaiq"); await sleep(400); await page.shot("fragnat-leer");
     let t = await txt(page, ".kc-aiov"); ok(/Warum stagniert mein Gewicht/.test(t) && /eingetragen wird nichts/.test(t), "leer: Startfragen zum Antippen und der Hinweis, was mit den Daten passiert", t.slice(0, 200));
     const n0 = (global.__aiChat || []).length;
@@ -1235,8 +1241,23 @@ const PARTS = {
     ok(lv.main.length >= 2 && lv.main.some(x => /^hit:(Take On Me|99 Luftballons|Radio Ga Ga|Another One Bites the Dust|Under Pressure|Irgendwie)/.test(x)), "Radio-Hits: kommen aus der Liste der Songs, die jeder kennt (80er: " + lv.main.join(", ") + ")", JSON.stringify(lv.main));
     ok(lv.fan.length >= 1 && lv.fan.every(x => x.startsWith("fan:")), "Groupie mit nur Queen: Album-Songs für Kenner (" + lv.fan.join(", ") + ")", JSON.stringify(lv.fan));
     ok(shares.main[0] >= .8 && shares.main[2] > 0 && shares.mid[0] < shares.main[0] && shares.fan[2] >= .5, "Mainstream vor allem Hits (mit ein paar Kenner-Songs), Medium gemischt, Groupie vor allem Kenner-Songs", JSON.stringify(shares));
+    /* Jahrgang (Nathan): the songs someone grew up with: the hits of their childhood and teens, and songs everybody heard later (YouTube memes) */
+    const jg = await page.evaluate(async () => { const {jgList, jgWin, Pool, LVL} = PG._song, L01 = jgList(2001), keep = JSON.stringify(LVL); LVL.main = [1, 0, 0];
+      const J0 = window.SONG_JG, n75 = jgList(1975).length;
+      /* the test catalog knows only a few songs: a small list, with one song from before (Bohemian Rhapsody, 1975) that must not come */
+      window.SONG_JG = {y: {1975: "Bohemian Rhapsody|Queen", 1980: "Another One Bites the Dust|Queen", 1983: "99 Luftballons|Nena", 1984: "Radio Ga Ga|Queen", 1985: "Take On Me|a-ha"}, late: ""};
+      const P = Pool.make({genre: "jg", jg: 1975, lvl: "main"}); P.used.clear(); await P.fill(4); Object.assign(LVL, JSON.parse(keep)); window.SONG_JG = J0;
+      return {n: L01.length, win: jgWin(2001), sand: L01.some(x => x.t === "Sandstorm"), old: L01.filter(x => +x.y < 2005 && !["Sandstorm", "Never Gonna Give You Up", "All Star", "Africa", "What Is Love", "Dragostea Din Tei", "Ievan Polkka", "Caramelldansen", "Seven Nation Army", "Kernkraft 400", "Freed from Desire", "Cotton Eye Joe", "Mambo No. 5 (A Little Bit of...)", "Narcotic", "Running Up That Hill (A Deal with God)", "Dreams", "Rasputin", "Mr. Blue Sky", "Hooked on a Feeling", "Blue (Da Ba Dee)", "Barbie Girl", "Pokémon Theme", "Can We Fix It?", "The Ketchup Song (Aserejé)", "Cha Cha Slide", "Teletubbies Say \"Eh-Oh!\"", "Hakuna Matata", "Macarena", "Lemon Tree", "Smells Like Teen Spirit", "Axel F", "Schnappi, das kleine Krokodil", "Ich bin dein Gummibär", "Gummy Bear Song"].includes(x.t)).map(x => x.t),
+        n75, songs: P.songs.map(x => x.title + " " + x.year + " " + x.g) }; });
+    ok(jg.n >= 250 && jg.win[0] === 2005 && jg.win[1] === 2022 && jg.sand && !jg.old.length, "Jahrgang 2001: " + jg.n + " Songs aus 2005–2022, dazu Sandstorm & Co. (YouTube), nichts, was davor nur damals lief", JSON.stringify(jg).slice(0, 300));
+    ok(jg.n75 >= 200 && jg.songs.length >= 2 && jg.songs.every(x => / jg$/.test(x) && /19(79|8\d|9[0-6])/.test(x) && !/Bohemian/.test(x)), "Jahrgang 1975: die Songs kommen aus 1979–1996, mit ihrem Jahr (" + jg.songs.join(", ") + ")", JSON.stringify(jg.songs));
     /* four to pick from, guessing the artist, longer and longer; two players take turns */
-    await page.tap("#sgset"); await sleep(500); await page.tap('[data-gn="y80"]'); await page.tap('#sgw [data-v="artist"]'); await page.tap('#sga [data-v="pick"]'); await page.tap('#sgc [data-v="up"]'); await sleep(200);
+    await page.tap("#sgset"); await sleep(500);
+    await page.tap('[data-gn="jg"]'); await sleep(300);
+    ok(await page.isVisible("#sgjg"), "Jahrgang gewählt: das Geburtsjahr lässt sich einstellen");
+    await page.selectOption("#sgjg", "1975"); await sleep(200); await page.shot("song-jahrgang");
+    ok(/Jahrgang 1975/.test(await txt(page, '[data-gn="jg"]')) && await page.evaluate(() => PG.opt("song", {}).jg === 1975), "Jahrgang 1975 steht auf der Kachel und bleibt gespeichert", await txt(page, '[data-gn="jg"]'));
+    await page.tap('[data-gn="y80"]'); await page.tap('#sgw [data-v="artist"]'); await page.tap('#sga [data-v="pick"]'); await page.tap('#sgc [data-v="up"]'); await sleep(200);
     await page.locator("#sgp input").fill("Anna"); await page.locator("#sgp input").press("Enter"); await sleep(200); await page.locator("#sgp input").fill("Ben"); await page.locator("#sgp input").press("Enter"); await sleep(200);
     await page.tap("#sggo"); await page.waitForSelector("#sgplay", {timeout: 8000}).catch(() => {}); await sleep(300);
     ok(/Anna/.test(await txt(page, "#main")), "zwei Spieler: „Gib das Handy an Anna“", (await txt(page, "#main")).slice(0, 80));
@@ -1266,6 +1287,7 @@ const PARTS = {
     const cats = await page.evaluate(() => Object.keys(PG._song.G));
     ok(["disney", "musical", "series", "kids", "esc", "apres", "boy", "summer", "tiktok", "onehit", "ballad", "ndw"].every(k => cats.includes(k)), "neue Kategorien: Disney, Musicals, Serien, Kinderlieder, Eurovision, Après-Ski, Boybands, Sommerhits, TikTok, One-Hit-Wonder, Balladen, NDW", cats.join(" "));
     const nh = await page.evaluate(() => Object.fromEntries(Object.entries(PG._song.HITS).map(([k, v]) => [k, v.split(";").length])));
+    ok(cats.includes("groove") && nh.groove >= 250, "Kategorie Smooth Groove mit Hunderten Songs (" + nh.groove + ")");
     ok(Object.values(nh).every(n => n >= 20) && Object.values(nh).reduce((a, b) => a + b, 0) >= 1150, "jede Kategorie mit Hit-Liste hat mindestens 20 bekannte Songs, zusammen " + Object.values(nh).reduce((a, b) => a + b, 0), JSON.stringify(nh));
     /* Disney: the radio hits aren't in this test's catalog, so the songs come from the category's playlists (api/songs?pl=disney) */
     const r = await page.evaluate(async () => { const P = PG._song.Pool.make({genre: "disney", lvl: "main"}); P.used.clear(); await P.fill(3); return P.songs.map(s => ({t: s.title, u: s.url, g: s.g})); });
@@ -1282,38 +1304,65 @@ const PARTS = {
   },
   async songon(browser){
     const fakeAS = () => { Object.defineProperty(navigator, "audioSession", {value: {_t: "auto", get type(){ return this._t; }, set type(v){ this._t = v; }}, configurable: true}); };
-    const a = await L.open(browser, "tester", {before: fakeAS}), b = await L.open(browser, "mila", {before: fakeAS}); const heard = {a: [], b: []};
-    for (const [pg, k] of [[a, "a"], [b, "b"]]) pg.on("request", r => { const m = /audio-ssl\.itunes\.apple\.com\/fake\/([^?]+)\.m4a/.exec(r.url()); if (m && heard[k][heard[k].length - 1] !== decodeURIComponent(m[1])) heard[k].push(decodeURIComponent(m[1])); });
+    const a = await L.open(browser, "tester", {before: fakeAS}); let b = await L.open(browser, "mila", {before: fakeAS}); const heard = {a: [], b: []};
+    const listen = (pg, k) => pg.on("request", r => { const m = /audio-ssl\.itunes\.apple\.com\/fake\/([^?]+)\.m4a/.exec(r.url()); if (m && heard[k][heard[k].length - 1] !== decodeURIComponent(m[1])) heard[k].push(decodeURIComponent(m[1])); });
+    listen(a, "a"); listen(b, "b");
     /* what the fake catalog knows about a song: its artist and year ("Michael Jackson Hit 3": 2015) */
     const info = t => { for (const [ar, L2] of Object.entries(L.SONGS)) for (const [tt, y] of L2) if (tt === t) return {a: ar, y: +y}; const m = /^(.*) Hit \d$/.exec(t); return {a: m ? m[1] : "", y: 2015}; };
     const bareT = t => t.replace(/\s*\(.*\)$/, ""), cur = () => heard.a[heard.a.length - 1] || "", esc = x => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     const audio = pg => pg.evaluate(() => ({on: !PG.songSA.au.paused, t: PG.songSA.au.currentTime}));
-    const toLobby = async () => { await a.tap('[data-x="lobby"]').catch(() => {}); await sleep(300); if (await has(a, '[data-x="lobby"]')) await a.tap('[data-x="lobby"]').catch(() => {}); await a.waitForSelector("#lgo", {timeout: 6000}).catch(() => {}); await sleep(600); };
-    const startAndPlay = async (sel) => { await a.tap("#lgo"); await a.waitForSelector(sel, {timeout: 12000}).catch(() => {}); await b.waitForSelector(sel, {timeout: 12000}).catch(() => {}); await sleep(2400); };
+    /* the lobby has no scrolling (Nathan): it ends above the tab bar and the page doesn't scroll */
+    const fits = pg => pg.evaluate(() => { const r = document.querySelector(".sgl").getBoundingClientRect(), tab = document.querySelector(".tabbar"), lim = tab && tab.getBoundingClientRect().height ? tab.getBoundingClientRect().top : innerHeight;
+      return {b: Math.round(r.bottom), lim: Math.round(lim), scroll: document.scrollingElement.scrollHeight - innerHeight}; });
+    const fitOk = f => f.b <= f.lim && f.scroll <= 1;
+    /* everyone taps "Ready", then the host starts (nobody is skipped) */
+    const go = async () => { await closeSheets(a); await closeSheets(b);
+      if (!(await b.evaluate(() => !!(PNet.P.myLob && PNet.P.myLob.rdy)))) await b.tap('.sgl [data-x="rdy"]');
+      await a.waitForSelector('.sgl [data-x="go"]:not([disabled])', {timeout: 6000}).catch(() => {}); await a.tap('.sgl [data-x="go"]'); };
+    const toLobby = async () => { await a.tap('[data-x="lobby"]').catch(() => {}); await sleep(300); if (await has(a, '[data-x="lobby"]')) await a.tap('[data-x="lobby"]').catch(() => {});
+      await a.waitForSelector(".sgl", {timeout: 6000}).catch(() => {}); await b.waitForSelector(".sgl", {timeout: 6000}).catch(() => {}); await sleep(600); };
+    const startAndPlay = async (sel) => { await go(); await a.waitForSelector(sel, {timeout: 12000}).catch(() => {}); await b.waitForSelector(sel, {timeout: 12000}).catch(() => {}); await sleep(2400); };
     await a.evaluate(() => { const L2 = PG._song.LVL; L2.main = [.8, .2, 0]; L2.mid = [.6, .4, 0]; L2.fan = [.2, .8, 0]; App.go("party", {g: "song"}); }); await sleep(600);
-    ok(await has(a, "#pgon"), "„Song raten“ hat jetzt „Online spielen“");
+    ok(await has(a, "#pgon"), "„Song raten“ hat „Online spielen“");
     await a.tap("#pgon"); await sleep(1500);
     ok(await a.evaluate(() => App.route === "lobby" && PNet.P && PNet.P.isHost && PNet.P.game === "song"), "Online spielen öffnet eine Lobby für Song raten");
-    /* game modes as packages: one tap instead of clicking everything together */
-    let lob = await txt(a, "#main"); await a.shot("songon-modi");
-    ok(await has(a, "#lallg") && !(await has(a, '[data-g="werwolf"]')) && /Songraten-Rangliste/.test(lob), "Song-Lobby: keine Liste aller Partyspiele (nur „Anderes Spiel“), dafür die Songraten-Rangliste", "");
-    ok([/Party/, /Profi/, /Immer länger/, /Blitzrunde/, /Zeitstrahl/, /Musik-Bingo/, /Wessen Song/, /Jahr raten/, /Eigene Regeln/].every(re => re.test(lob)) && !/6 zur Auswahl/.test(lob), "Lobby: Spielmodi als Pakete (Party, Profi, Immer länger, Blitzrunde, Zeitstrahl, Musik-Bingo, Wessen Song?, Jahr raten, Eigene Regeln), die Einzelheiten erst bei „Eigene Regeln“", lob.slice(0, 400));
-    ok(/Deine Spotify-Playlist/.test(lob) && /Jeder wünscht sich was/.test(lob) && /Eigene Künstler/.test(lob), "Lobby: Spotify-Playlist für jeden, Musik „Jeder wünscht sich was“ oder eigene Künstler", "");
-    ok(/Wie bekannt/i.test(lob) && /Mainstream/.test(lob) && /Medium/.test(lob) && /Groupie/.test(lob), "Lobby: „Wie bekannt“ – Mainstream, Medium, Groupie", "");
-    /* own artists for everyone: e.g. only Michael Jackson */
-    await a.tap('[data-ok="genre"][data-ov="own"]'); await sleep(500); await a.locator("#sgown2 input").fill("Michael Jackson"); await a.locator("#sgown2 button").tap(); await sleep(600);
-    ok(await a.evaluate(() => PNet.P.opts.own === "Michael Jackson") && /Michael Jackson/.test(await txt(a, "#sgown2")), "Musik „Eigene Künstler“: Feld für die Künstler (z. B. nur Michael Jackson)", await txt(a, "#sgown2"));
-    await a.tap('[data-ok="genre"][data-ov="wish"]'); await sleep(400);
-    await a.tap('.pg-pk[data-ov="custom"]'); await sleep(500); lob = await txt(a, "#main");
-    ok([/4 zur Auswahl/, /6 zur Auswahl/, /Song-Bibliothek/, /Ganzer Song/, /Immer länger 1→10 s/, /Wer zuerst richtig hat/, /Als Spielmodus speichern/].every(re => re.test(lob)), "„Eigene Regeln“: alle Einstellungen und „Als Spielmodus speichern“", lob.slice(0, 300));
-    await a.evaluate(() => { PNet.setOpt("what", "both"); PNet.setOpt("ans", "type"); PNet.setOpt("clip", 10); }); await sleep(400);
-    await a.locator("#sgsv input").fill("Testrunde"); await a.locator("#sgsv button[type=submit]").tap(); await sleep(700);
-    ok(await has(a, '.pg-pk.on[data-ov="c:Testrunde"]') && /Testrunde/.test(await txt(a, "#sgsv")) && /Beides/.test(await txt(a, "#sgsv")), "eigene Regeln gespeichert: „⭐ Testrunde“ ist jetzt ein eigener Spielmodus", await txt(a, "#sgsv"));
-    await a.tap('.pg-pk[data-ov="party"]'); await sleep(300);
+    /* the lobby (Nathan): one screen without scrolling, the settings as tiles, inviting right there */
+    let lob = await txt(a, "#main"); await a.shot("songon-lobby-allein");
+    ok(await has(a, ".sgl") && !(await has(a, '[data-g="werwolf"]')) && /Spielmodus/i.test(lob) && /Party/.test(lob) && /Musik/i.test(lob) && /Rangliste/.test(lob), "eigene Song-Lobby: Spieler, Spielmodus, Musik, Rangliste – keine Liste aller Partyspiele", lob.slice(0, 300));
+    ok(/Freunde einladen/.test(await txt(a, ".sgl-foot")) && await has(a, ".sgl-inv"), "allein in der Lobby: der große Knopf lädt ein, dazu die Kachel „Einladen“", await txt(a, ".sgl-foot"));
+    let f = await fits(a); ok(fitOk(f), `die Lobby passt auf einen Bildschirm, kein Scrollen (unterer Rand ${f.b} px, Platz bis ${f.lim} px)`, JSON.stringify(f));
+    /* inviting: one card with friends (one tap), link and QR code */
+    await a.tap(".sgl-inv"); await sleep(900); const inv = await txt(a, ".dsheet"); await a.shot("songon-einladen");
+    ok(/Einladen/.test(inv) && /Mila/.test(inv) && /Jonas/.test(inv) && /Link teilen/.test(inv) && await has(a, ".dsheet .pg-qr svg"), "„Einladen“: Freunde mit einem Tipp, Link teilen, QR-Code und Code in einer Karte", inv.slice(0, 200));
+    await closeSheets(a);
+    /* the game modes: a tap on the tile opens them all as cards, on one screen */
+    await a.tap('.sgl [data-x="mode"]'); await sleep(600); lob = await txt(a, ".dsheet"); await a.shot("songon-modi");
+    ok([/Party/, /Profi/, /Immer länger/, /Blitzrunde/, /Zeitstrahl/, /Musik-Bingo/, /Wessen Song/, /Jahr raten/, /Eigene Regeln/].every(re => re.test(lob)), "Spielmodus: alle Modi als Karten (Party, Profi, Immer länger, Blitzrunde, Zeitstrahl, Musik-Bingo, Wessen Song?, Jahr raten, Eigene Regeln)", lob.slice(0, 300));
+    ok(await a.evaluate(() => { const c = document.querySelector(".dsheet .dcard"); return c.scrollHeight <= c.clientHeight + 2; }), "alle Spielmodi passen ohne Scrollen auf den Bildschirm");
+    await a.tap('.dsheet [data-pk="custom"]'); await sleep(500); lob = await txt(a, ".dsheet");
+    ok([/4 zur Auswahl/, /6 zur Auswahl/, /Song-Bibliothek/, /Ganzer Song/, /Immer länger 1→10 s/, /Wer zuerst richtig hat/, /Als Spielmodus speichern/i].every(re => re.test(lob)), "„Eigene Regeln“: alle Einstellungen und „Als Spielmodus speichern“", lob.slice(0, 300));
+    await a.tap('.dsheet [data-rk="what"][data-rv="both"]'); await sleep(250); await a.tap('.dsheet [data-rk="ans"][data-rv="type"]'); await sleep(250); await a.tap('.dsheet [data-rk="clip"][data-rv="10"]'); await sleep(250);
+    await a.locator(".dsheet [data-sv] input").fill("Testrunde"); await a.locator(".dsheet [data-sv] button").tap(); await sleep(700);
+    ok(await a.evaluate(() => PNet.P.opts.pkg === "c:Testrunde" && PNet.P.opts.what === "both" && PNet.P.opts.ans === "type") && /Testrunde/.test(await txt(a, '.sgl [data-x="mode"]')), "eigene Regeln gespeichert: „⭐ Testrunde“ ist jetzt der Spielmodus", await txt(a, '.sgl [data-x="mode"]'));
+    await a.tap('.sgl [data-x="mode"]'); await sleep(500); ok(await has(a, '.dsheet [data-pk="c:Testrunde"].on') && /Ändern/.test(await txt(a, ".dsheet")), "„⭐ Testrunde“ steht bei den Spielmodi, mit Ändern und Löschen");
+    await a.tap('.dsheet [data-pk="party"]'); await sleep(400);
+    /* music: everyone wishes, or one category for all, or own artists */
+    await a.tap('.sgl [data-x="music"]'); await sleep(500); await a.shot("songon-musik");
+    ok(/Jeder wünscht sich was/.test(await txt(a, ".dsheet")) && await has(a, '.dsheet [data-gn="kpop"]') && await has(a, '.dsheet [data-gn="groove"]') && await has(a, '.dsheet [data-gn="own"]'), "Musik: „Jeder wünscht sich was“ oder eine Kategorie für alle, als Kacheln");
+    await a.tap('.dsheet [data-gn="own"]'); await sleep(400); await a.locator(".dsheet [data-own] input").fill("Michael Jackson"); await a.locator(".dsheet [data-own] button").tap(); await sleep(600);
+    ok(await a.evaluate(() => PNet.P.opts.own === "Michael Jackson" && PNet.P.opts.genre === "own") && /Michael Jackson/.test(await txt(a, '.sgl [data-x="music"]')), "Musik „Eigene Künstler“: Feld für die Künstler (z. B. nur Michael Jackson)", await txt(a, '.sgl [data-x="music"]'));
+    await a.tap('.sgl [data-x="music"]'); await sleep(400); await a.tap('.dsheet [data-gn="wish"]'); await sleep(400);
+    await a.tap('.sgl [data-x="lvl"]'); await sleep(400); lob = await txt(a, ".dsheet");
+    ok(/Mainstream/.test(lob) && /Medium/.test(lob) && /Groupie/.test(lob), "Wie bekannt: Mainstream, Medium, Groupie", lob.slice(0, 200)); await a.tap('.dsheet [data-lv="main"]'); await sleep(300);
+    await a.tap('.sgl [data-x="rounds"]'); await sleep(400); ok(await has(a, '.dsheet [data-n="20"]'), "Länge: 5, 10, 15 oder 20 Songs"); await a.tap('.dsheet [data-n="5"]'); await sleep(300);
     await a.evaluate(() => { PNet.setOpt("rounds", 2); }); await sleep(300);
+    ok(/2 Songs/.test(await txt(a, '.sgl [data-x="rounds"]')), "Länge: 2 Songs", await txt(a, '.sgl [data-x="rounds"]'));
     const code = await a.evaluate(() => PNet.P.code);
     await b.evaluate(c => { PG.st.myName = "Mila"; App.go("lobby", {join: c}); }, code); await sleep(3000);
     ok(await a.evaluate(() => PNet.P.roster.length === 2), "Mila ist in der Lobby", JSON.stringify(await a.evaluate(() => PNet.P.roster.map(r => r.name))));
+    ok(/nicht bereit/.test(await txt(a, ".sgl-pls")) && await has(a, '.sgl [data-x="go"][disabled]') && /Warte auf Mila/.test(await txt(a, '.sgl [data-x="go"]')), "Mila ist „nicht bereit“: Starten geht erst, wenn alle bereit sind („Warte auf Mila“)", await txt(a, ".sgl-foot"));
+    ok(await has(b, '.sgl [data-x="rdy"]') && !(await has(b, '.sgl [data-x="go"]')) && await has(b, ".sgl-t.ro") && await has(b, '.sgl [data-x="wish"]'), "Mila sieht die Lobby: die Einstellungen (nur ansehen), ihren Musikwunsch und „Bereit“");
+    f = await fits(b); ok(fitOk(f), `auch bei Mila: alles auf einem Bildschirm (unterer Rand ${f.b} px, Platz bis ${f.lim} px)`, JSON.stringify(f));
     /* voice chat: you turn it on, Mila sees that someone is in, joins, and the two phones are connected */
     await a.tap("#lvoice"); await sleep(2500);
     for (let i = 0; i < 8 && !/An/.test(await txt(a, "#lvoice")); i++) await sleep(500);
@@ -1325,53 +1374,74 @@ const PARTS = {
     /* clear voice: the other phone sends Opus without silence gaps, with loss repair, 40 kbit/s mono; no audio graph on the voices */
     const sdp = await b.evaluate(() => { const x = Object.values(PVoice._pcs)[0]; return x && x.pc.remoteDescription ? x.pc.remoteDescription.sdp : ""; });
     ok(/usedtx=0/.test(sdp) && /useinbandfec=1/.test(sdp) && /maxaveragebitrate=40000/.test(sdp), "Sprachchat klar: Opus ohne Pausen-Rauschen (usedtx=0), mit Verlust-Ausgleich (FEC), 40 kbit/s", (sdp.match(/a=fmtp:\d+ [^\r\n]*/) || [""])[0]);
-    /* Mila adds her Spotify playlist in the lobby */
-    await b.locator("#sgpl input").fill("https://open.spotify.com/playlist/pl2bbbbbbbbbbb"); await b.locator("#sgpl button[type=submit]").tap(); await sleep(1500);
-    ok(/Milas Lieblinge/.test(await txt(b, "#sgpl")), "Mila lädt ihre Spotify-Playlist in der Lobby", await txt(b, "#sgpl"));
-    /* Party: first everyone wishes; you the 80s, Mila her playlist */
-    await a.tap("#lgo"); await a.waitForSelector("[data-wg]", {timeout: 8000}).catch(() => {}); await b.waitForSelector("[data-wg]", {timeout: 8000}).catch(() => {}); await b.shot("songon-wunsch");
-    ok(/Dein Musikwunsch/i.test(await txt(b, "#main")) && await has(b, '[data-wg="pl"]') && await has(b, '[data-wg="kpop"]') && await has(b, '[data-wg="own"]'), "vor dem ersten Song: jeder wünscht sich ein Genre oder seine Playlist", (await txt(b, "#main")).slice(0, 200));
-    await a.tap('[data-wg="y80"]'); await sleep(400); ok(/1 von 2 haben gewählt/.test(await txt(b, "#main")), "Mila sieht: 1 von 2 haben gewählt", (await txt(b, "#main")).slice(-120));
-    await b.tap('[data-wg="pl"]');
+    /* Mila's music wish, in the lobby: everything to pick from, and her Spotify playlist */
+    await b.tap('.sgl [data-x="wish"]'); await sleep(500); await b.shot("songon-wunsch");
+    ok(await has(b, '.dsheet [data-gn="any"]') && await has(b, '.dsheet [data-gn="kpop"]') && await has(b, '.dsheet [data-gn="own"]'), "Musikwunsch in der Lobby: Egal, alle Kategorien, eigene Künstler (kein Extra-Schritt im Spiel)");
+    await b.tap('.dsheet [data-gn="jg"]'); await sleep(300); ok(await b.isVisible(".dsheet [data-jgf] select"), "Wunsch „Jahrgang“: das eigene Geburtsjahr lässt sich wählen"); await b.shot("songon-jahrgang");
+    await b.locator(".dsheet .sgs-pl input").fill("https://open.spotify.com/playlist/pl2bbbbbbbbbbb"); await b.locator(".dsheet .sgs-pl button[type=submit]").tap(); await sleep(1500);
+    ok(/Milas Lieblinge/.test(await txt(b, ".dsheet .sgs-pl")), "Mila lädt ihre Spotify-Playlist im Musikwunsch", await txt(b, ".dsheet .sgs-pl"));
+    await closeSheets(b); await sleep(1000);
+    ok(/Milas Lieblinge/.test(await txt(b, '.sgl [data-x="wish"]')) && /🎧/.test(await txt(a, ".sgl-pls")), "ihr Wunsch ist jetzt ihre Playlist, der Gastgeber sieht es an ihrer Kachel (🎧)", await txt(b, '.sgl [data-x="wish"]') + " | " + await txt(a, ".sgl-pls"));
+    await a.tap('.sgl [data-x="wish"]'); await sleep(400); await a.tap('.dsheet [data-gn="y80"]'); await sleep(600);
+    ok(/80er/.test(await txt(a, '.sgl [data-x="wish"]')), "dein Musikwunsch: 80er", await txt(a, '.sgl [data-x="wish"]'));
+    /* ready */
+    await b.tap('.sgl [data-x="rdy"]'); await sleep(900); await b.shot("songon-bereit"); await a.shot("songon-lobby");
+    ok(/✓ Bereit/.test(await txt(a, ".sgl-pls")) && await has(a, '.sgl [data-x="go"]:not([disabled])') && /Alle sind bereit/.test(await txt(a, ".sgl-st")), "Mila tippt „Bereit“: bei dir steht sie auf bereit, „Los geht's“ geht", await txt(a, ".sgl"));
+    ok(/startet gleich/.test(await txt(b, ".sgl-st")), "Mila sieht: Nat startet gleich", await txt(b, ".sgl-st"));
+    await a.tap('.sgl [data-x="go"]');
     await b.waitForSelector(".sg-cd.on", {timeout: 12000}).catch(() => {}); const cd = await txt(b, ".sg-cd"); await b.shot("songon-countdown");
-    ok(/^[123]$/.test(cd.trim()), "vor dem Song: ein schnelles 3, 2, 1", cd);
+    ok(/^[123]$/.test(cd.trim()), "gleich nach dem Start ein schnelles 3, 2, 1 (die Wünsche kamen schon aus der Lobby)", cd);
     await a.waitForSelector("[data-op]", {timeout: 10000}).catch(() => {}); await b.waitForSelector("[data-op]", {timeout: 10000}).catch(() => {}); await sleep(2400); await a.shot("songon-frage");
     const auA = await audio(a), auB = await audio(b);
     ok(auA.on && auB.on && auA.t > .1 && auA.t < 2.5 && Math.abs(auA.t - auB.t) < .6, "nach dem 3-2-1 spielt der Song auf beiden Handys im selben Moment, ab Sekunde 0", JSON.stringify([auA, auB]));
     const wl = await txt(a, ".sg-wl"); ok(/Wunsch|·/.test(wl) && (/80er/.test(wl) || /Milas Lieblinge/.test(wl)), "der Song kommt aus einem der Wünsche: „" + wl.trim() + "“", wl);
+    const sc = await txt(b, ".sg-sc"); ok(/Tester/.test(sc) && /Mila/.test(sc), "während des Songs steht oben der Stand (wer führt)", sc);
     const oa = await a.$$eval("[data-op]", x => x.map(y => y.innerText)), ob = await b.$$eval("[data-op]", x => x.map(y => y.innerText));
     ok(oa.length === 4 && JSON.stringify(oa) === JSON.stringify(ob), "beide Handys: dieselben 4 Titel zur Auswahl", JSON.stringify([oa, ob]));
     ok(heard.a.length && heard.a[heard.a.length - 1] === heard.b[heard.b.length - 1], "beide Handys spielen denselben Song", JSON.stringify([heard.a.slice(-1), heard.b.slice(-1)]));
     ok(await b.evaluate(() => { const r = document.querySelector("[data-skip]").getBoundingClientRect(); return r.height >= 50 && /Weiß nicht/.test(document.querySelector("[data-skip]").innerText); }), "„Weiß nicht“ ist ein großer Knopf");
     const right = oa.find(x => bareT(cur()) === x || cur().startsWith(x));
     await b.tap("[data-skip]"); await sleep(400); ok(/Abgegeben/.test(await txt(b, "#main")), "Mila: „Weiß nicht“ – sie wartet");
-    await a.locator("[data-op]", {hasText: right}).first().tap(); await a.waitForSelector(".sg-ans", {timeout: 6000}).catch(() => {}); await b.waitForSelector(".sg-ans", {timeout: 6000}).catch(() => {}); await sleep(1200); await a.shot("songon-aufloesung");
+    await a.locator("[data-op]", {hasText: right}).first().tap(); await a.waitForSelector(".sg-ans", {timeout: 6000}).catch(() => {}); await b.waitForSelector(".sg-ans", {timeout: 6000}).catch(() => {}); await sleep(1200); await a.shot("songon-aufloesung"); await b.shot("songon-aufloesung-mila");
     const ra = await txt(a, "#main"), rb = await txt(b, "#main");
     /* Maxi: speed pays: your time is shown, and right within 2/4/7 s gives 3/2/1 tempo points on top */
-    const sbm = /\+(\d) ⚡/.exec(ra), sb2 = sbm ? +sbm[1] : 0, ms2 = /(\d+,\d) s/.exec(ra), mine2 = await a.evaluate(() => (document.querySelector(".sg-on .pg-name") || {}).innerText || "");
+    const sbm = /\+(\d) ⚡/.exec(ra), sb2 = sbm ? +sbm[1] : 0, ms2 = /(\d+,\d) s/.exec(ra), mine2 = await txt(a, ".sg-gain");
     ok(ms2 && mine2.trim() === "+" + (3 + sb2) && new RegExp(esc(bareT(cur()))).test(rb), `beide fertig: sofort die Auflösung mit deiner Zeit (${ms2 && ms2[1]} s), du +${3 + sb2} (2 richtig + ${sb2} Tempo + 1 schnellster), Mila sieht die Lösung`, ra.slice(0, 300) + " | " + mine2);
+    ok(/\(du\)/.test(await txt(a, ".sg-br.me")) && new RegExp("\\b" + (3 + sb2) + "$").test(await txt(a, ".sg-br.me")), "eine Liste für alle: Antwort, Zeit, Punkte für den Song und der Stand", await txt(a, ".sg-bd"));
+    ok(!(await has(a, '[data-x="next"]')) && await has(a, '[data-x="nx"]'), "auch der Gastgeber tippt „Weiter“ – keiner überspringt die anderen");
+    f = await b.evaluate(() => ({b: Math.round(document.querySelector('[data-x="nx"]').getBoundingClientRect().bottom), h: innerHeight})); ok(f.b < f.h - 60, "die Auflösung passt auf einen Bildschirm (Weiter bei " + f.b + " px)", JSON.stringify(f));
     ok((await audio(a)).on && (await audio(b)).on, "nach der Auflösung läuft der Song weiter", JSON.stringify([await audio(a), await audio(b)]));
     /* no delay any more (Nathan): while someone talks, the music on the other phones keeps its time and its speed, no banner */
     await b.evaluate(id => { window.__sing = true; PG._song.Sing.test({talking: x => x === id && window.__sing, lat: {[id]: 220}}); }, await a.evaluate(() => PNet.me)); await sleep(1900);
     const s1 = await b.evaluate(() => ({lag: PG.songSA.lagMs, want: PG.songSA.lagWant, rate: PG.songSA.rate, txt: (document.querySelector(".sg-sing") || {}).innerText || ""}));
     ok(s1.lag === 0 && s1.want === 0 && s1.rate === 1 && !s1.txt, "Sprachchat: keine Verzögerung mehr – die Musik läuft weiter im selben Moment und im selben Tempo, auch wenn jemand singt", JSON.stringify(s1));
     await b.evaluate(() => { window.__sing = false; PG._song.Sing.test({talking: null, lat: null}); });
-    await b.tap('[data-x="nx"]'); await sleep(500); ok(/1\/2/.test(await txt(b, "[data-rdy]")) && await has(b, ".sg-ans"), "Mila tippt „Weiter“: 1/2, der Song läuft noch, bis alle weiter wollen", await txt(b, "[data-rdy]"));
-    await a.tap('[data-x="next"]'); await a.waitForSelector("[data-op]", {timeout: 10000}).catch(() => {}); await b.waitForSelector("[data-op]", {timeout: 10000}).catch(() => {}); await sleep(2400);
+    await b.tap('[data-x="nx"]'); await sleep(600); ok(/1\/2/.test(await txt(b, "[data-rdy]")) && /Warte auf Nat Tester/.test(await txt(b, "[data-st]")) && await has(b, ".sg-ans"), "Mila tippt „Weiter“: 1/2, „Warte auf Nat Tester“, der Song läuft noch", await txt(b, "[data-rdy]") + " | " + await txt(b, "[data-st]"));
+    await sleep(1500); ok(await has(a, ".sg-rv") && /1\/2/.test(await txt(a, "[data-rdy]")), "ohne dein „Weiter“ geht es nicht weiter");
+    await a.tap('[data-x="nx"]'); await a.waitForSelector("[data-op]", {timeout: 10000}).catch(() => {}); await b.waitForSelector("[data-op]", {timeout: 10000}).catch(() => {}); await sleep(2400);
+    ok(/Mila 0/.test(await txt(a, ".sg-sc")) && new RegExp("👑 Nat Tester " + (3 + sb2)).test(await txt(a, ".sg-sc")), "Song 2: oben der Stand – du führst (👑)", await txt(a, ".sg-sc"));
     /* both "No idea": the answer comes at once */
     await a.tap("[data-skip]"); await b.tap("[data-skip]"); const t0 = Date.now(); await a.waitForSelector(".sg-ans", {timeout: 6000}).catch(() => {});
     ok(await has(a, ".sg-ans") && Date.now() - t0 < 2500, "beide „Weiß nicht“: sofort die Auflösung (" + (Date.now() - t0) + " ms)");
-    await a.tap('[data-x="next"]'); await a.waitForSelector('[data-x="again"]', {timeout: 8000}).catch(() => {}); await b.waitForSelector(".pg-moon", {timeout: 8000}).catch(() => {});
-    ok(/gewinnt/.test(await txt(a, "#main")) && /Die Songs/.test(await txt(b, "#main")), "nach 2 Songs: Sieger, Stand und die Songs auf beiden Handys", (await txt(b, "#main")).slice(0, 200));
-    /* the ranking: each phone adds its player's game, the end screen shows your numbers and the list */
-    await a.waitForFunction(() => /Nat|Tester/.test((document.querySelector(".sg-rkbox") || {}).innerText || ""), null, {timeout: 6000}).catch(() => {}); await sleep(600);
-    const ea = await txt(a, "#main"); await a.shot("songon-ende-rangliste"); await b.shot("songon-ende");
-    ok(/Songraten-Rangliste/.test(ea) && /1\/2\s*richtig/.test(ea) && /schnellster Treffer/.test(ea) && /% richtig/.test(ea), "Ende: deine Werte (1/2 richtig, schnellster Treffer) und die Songraten-Rangliste", ea.slice(ea.indexOf("Gesamt"), ea.indexOf("Gesamt") + 400));
-    await toLobby(); ok(await has(a, "#lgo"), "zurück in die Lobby");
+    await a.tap('[data-x="nx"]'); await b.tap('[data-x="nx"]'); await a.waitForSelector(".sgr", {timeout: 8000}).catch(() => {}); await b.waitForSelector(".sgr", {timeout: 8000}).catch(() => {}); await sleep(800);
+    ok(/gewinnt/.test(await txt(a, ".sgr")) && /gewinnt/.test(await txt(b, ".sgr")) && await has(a, ".sgl") && await has(b, ".sgl"), "nach 2 Songs: alle bleiben in der Lobby, das Ergebnis kommt als Karte (Sieger und Stand)", (await txt(b, ".sgr")).slice(0, 200));
+    ok(/1\/2\s*richtig/.test(await txt(a, ".sgr")) && /schnellster Treffer/.test(await txt(a, ".sgr")), "Ergebnis: deine Werte (1/2 richtig, schnellster Treffer)", await txt(a, ".sgr"));
+    await a.tap('.sgr [data-sr="rank"]'); await a.waitForFunction(() => /Nat|Tester/.test((document.querySelector(".sgr .sg-rkbox") || {}).innerText || ""), null, {timeout: 6000}).catch(() => {}); await sleep(300);
+    ok(/Songraten-Rangliste/.test(await txt(a, ".sgr")) && /% richtig/.test(await txt(a, ".sgr")), "aus dem Ergebnis die Songraten-Rangliste, mit deinem Spiel", (await txt(a, ".sgr")).slice(-300));
+    await a.shot("songon-ergebnis"); await b.shot("songon-ergebnis-mila");
+    await b.tap('.sgr [data-sr="songs"]'); await sleep(300); ok((await b.$$(".sgr-songs .li")).length === 2, "die 2 Songs des Spiels, einen Tipp entfernt");
+    await closeSheets(a); await closeSheets(b); await sleep(400); await b.shot("songon-lobby-danach");
+    ok(await a.evaluate(() => PNet.P.roster.length === 2) && /Bereit/.test(await txt(b, '.sgl [data-x="rdy"]')) && !/✓/.test(await txt(b, '.sgl [data-x="rdy"]')) && await has(a, '.sgl [data-x="go"][disabled]'), "danach: beide noch in der Lobby, „Bereit“ gilt fürs nächste Spiel neu", await txt(b, ".sgl-foot"));
+    ok(/🏆 Mila|🏆 Nat Tester/.test(await txt(b, ".sgl-hd")), "oben in der Lobby: wer das letzte Spiel gewonnen hat (tippen zeigt das Ergebnis)", await txt(b, ".sgl-hd"));
     ok(await a.evaluate(() => PVoice.on) && /An/.test(await txt(a, "#lvoice")), "der Sprachchat lief das ganze Spiel über weiter");
+    await a.tap('.sgl [data-x="mode"]'); await sleep(500); ok(/1× gespielt/.test(await txt(a, '.dsheet [data-pk="party"]')) && !/gespielt/.test(await txt(a, '.dsheet [data-pk="bingo"]')), "bei den Spielmodi steht, welche du schon gespielt hast", await txt(a, '.dsheet [data-pk="party"]')); await closeSheets(a);
     /* own rules: song library, 5 s, fastest takes it. Mila taps a wrong song; you want to hear more; "Search" only searches */
     await a.evaluate(() => { PNet.setOpt("pkg", "custom"); PNet.setOpt("genre", "y80"); PNet.setOpt("what", "title"); PNet.setOpt("ans", "type"); PNet.setOpt("clip", 5); PNet.setOpt("mode", "fast"); PNet.setOpt("rounds", 1); }); await sleep(500);
     await startAndPlay('.sg-lib input[data-in="t"]');
+    /* Mila's phone was in the background long enough to be out of the round: back, she plays on (Nathan: nobody is thrown out) */
+    const milaId = await b.evaluate(() => PNet.me);
+    await a.evaluate(id => { PNet.P.G.s.out[id] = 1; }, milaId); await sleep(1600);
+    ok(await a.evaluate(id => !PNet.P.G.s.out[id], milaId), "wer kurz weg war (Handy im Hintergrund), spielt danach weiter statt rauszufliegen");
     const t2 = cur(), b2 = bareT(t2);
     const bot = await b.evaluate(() => Math.round(document.querySelector('.sg-lib input[data-in="t"]').getBoundingClientRect().bottom)); await b.shot("songon-tippen");
     ok(bot <= 844 - 336 - 4, "das Suchfeld liegt über einer iPhone-Tastatur (unterer Rand " + bot + " px)", String(bot));
@@ -1386,10 +1456,10 @@ const PARTS = {
     ok(!(await has(a, ".sg-ans")) && await has(a, ".sg-sug:not([disabled])"), "Enter („Suchen“) gibt nichts ab, die Treffer bleiben antippbar", (await txt(a, "#main")).slice(0, 160));
     await a.locator(".sg-sug", {hasText: b2}).first().tap(); await a.waitForSelector(".sg-ans", {timeout: 6000}).catch(() => {}); await sleep(300);
     ok(/\+3/.test(await txt(a, "#main")), "du tippst den richtigen Song an: +3, gleich die Auflösung", (await txt(a, "#main")).slice(0, 160));
-    await a.tap('[data-x="next"]'); await a.waitForSelector('[data-x="again"]', {timeout: 8000}).catch(() => {}); await toLobby();
+    await a.tap('[data-x="nx"]'); await b.tap('[data-x="nx"]'); await a.waitForSelector(".sgr", {timeout: 8000}).catch(() => {}); await closeSheets(a); await closeSheets(b);
     /* longer and longer: both want the next part at once; then both "No idea" and it stops */
     await a.evaluate(() => { PNet.setOpt("pkg", "intro"); PNet.setOpt("rounds", 5); }); await sleep(500);
-    await a.tap("#lgo"); await a.waitForSelector("[data-op], .sg-lib", {timeout: 12000}).catch(() => {}); await b.waitForSelector("[data-op], .sg-lib", {timeout: 12000}).catch(() => {}); await sleep(3000);
+    await startAndPlay("[data-op], .sg-lib"); await sleep(600);
     const up1 = await b.evaluate(() => ({on: !PG.songSA.au.paused, chips: document.querySelector("[data-stg]").innerText}));
     ok(!up1.on && /Gleich: 2 s/.test(up1.chips), "„Immer länger“: 1 Sekunde, dann Pause („Gleich: 2 s“)", JSON.stringify(up1));
     await a.tap("[data-more]"); await sleep(300); ok(/1\/2/.test(await txt(b, "[data-more]")), "„Nächster Teil“: Mila sieht 1/2", await txt(b, "[data-more]"));
@@ -1397,9 +1467,10 @@ const PARTS = {
     ok(up2.on && up2.t < 1.2, "beide wollen weiter: der nächste Teil (2 s) kommt sofort, wieder ab dem Anfang", JSON.stringify(up2)); await b.shot("songon-immer-laenger");
     await a.tap("[data-skip]"); await b.tap("[data-skip]"); const t3 = Date.now(); await a.waitForSelector(".sg-ans", {timeout: 6000}).catch(() => {});
     ok(await has(a, ".sg-ans") && Date.now() - t3 < 2500, "„Immer länger“: beide „Weiß nicht“ – es hört sofort auf, die Auflösung kommt (" + (Date.now() - t3) + " ms)");
-    await toLobby();
+    await toLobby(); ok(await has(a, ".sgl") && await has(b, ".sgl"), "„Runde beenden“: alle zurück in der Lobby");
     /* the timeline: everyone starts with one card and places each song by its year */
     await a.evaluate(() => { PNet.setOpt("pkg", "zeit"); PNet.setOpt("genre", "y80"); }); await sleep(500);
+    ok(/8 Karten gewinnen/.test(await txt(a, ".sgl-set")), "Zeitstrahl: in der Lobby steht das Ziel (8 Karten)", await txt(a, ".sgl-set"));
     await startAndPlay("[data-sl]"); await a.shot("songon-zeitstrahl");
     const tl = async pg => pg.$$eval(".sg-card b", x => x.map(y => +y.innerText)), ya = await tl(a), yb = await tl(b), y = info(cur()).y;
     ok(ya.length === 1 && yb.length === 1, "Zeitstrahl: jeder startet mit einer Karte (" + ya[0] + " / " + yb[0] + ")", JSON.stringify([ya, yb]));
@@ -1420,9 +1491,10 @@ const PARTS = {
     ok((await b.$$eval(".sg-bc.m", x => x.length)) === 0, "Mila hat den falschen angetippt: nichts markiert");
     await toLobby();
     /* whose song: your playlist and Mila's; who owns it waits, the other guesses */
-    await a.locator("#sgpl input").fill("https://open.spotify.com/playlist/pl1aaaaaaaaaaa"); await a.locator("#sgpl button[type=submit]").tap(); await sleep(1500);
-    await a.evaluate(() => { PNet.setOpt("pkg", "wer"); PNet.setOpt("rounds", 5); }); await sleep(500);
-    await a.tap("#lgo"); await a.waitForSelector("[data-op], .sg-own", {timeout: 15000}).catch(() => {}); await b.waitForSelector("[data-op], .sg-own", {timeout: 15000}).catch(() => {}); await sleep(2400); await a.shot("songon-wessen"); await b.shot("songon-wessen-mila");
+    await a.evaluate(() => { PNet.setOpt("pkg", "wer"); PNet.setOpt("rounds", 5); }); await sleep(600);
+    ok(/Deine Playlist/i.test(await txt(a, '.sgl [data-x="wish"]')) && /Playlist laden/.test(await txt(a, '.sgl [data-x="wish"]')) && /Milas Lieblinge/.test(await txt(b, '.sgl [data-x="wish"]')), "„Wessen Song?“: in der Lobby lädt jeder seine Playlist (Mila hat ihre schon)", await txt(a, '.sgl [data-x="wish"]'));
+    await a.tap('.sgl [data-x="wish"]'); await sleep(400); await a.locator(".dsheet .sgs-pl input").fill("https://open.spotify.com/playlist/pl1aaaaaaaaaaa"); await a.locator(".dsheet .sgs-pl button[type=submit]").tap(); await sleep(1500); await closeSheets(a); await sleep(600);
+    await go(); await a.waitForSelector("[data-op], .sg-own", {timeout: 15000}).catch(() => {}); await b.waitForSelector("[data-op], .sg-own", {timeout: 15000}).catch(() => {}); await sleep(2400); await a.shot("songon-wessen"); await b.shot("songon-wessen-mila");
     const PL1 = ["Radio Ga Ga", "99 Luftballons", "Leuchtturm", "Irgendwie, irgendwo, irgendwann"], mine = PL1.some(t => cur().startsWith(t)), owner = mine ? a : b, guesser = mine ? b : a;
     ok(await has(owner, ".sg-own") && !(await has(owner, "[data-op]")) && await has(guesser, "[data-op]"), "„Wessen Song?“: wem der Song gehört, der wartet („Der ist aus deiner Playlist!“), der andere rät", cur());
     await guesser.locator("[data-op]", {hasText: mine ? "Tester" : "Mila"}).first().tap(); await a.waitForSelector(".sg-ans", {timeout: 8000}).catch(() => {}); await sleep(400);
@@ -1436,6 +1508,11 @@ const PARTS = {
     await a.waitForSelector(".sg-ans", {timeout: 6000}).catch(() => {}); await sleep(300); const yr = await txt(a, "#main");
     ok(/· (19|20)\d\d/.test(yr) && /1985/.test(yr) && /1950/.test(yr), "Auflösung mit Jahr und den Schätzungen beider", yr.slice(0, 200));
     await toLobby();
+    /* Mila's app is closed and opened again (a new phone id): she gets her old place back, no grey ghost to remove by hand */
+    await b.context().close(); await sleep(2500);
+    b = await L.open(browser, "mila", {before: fakeAS}); await b.evaluate(c => { PG.st.myName = "Mila"; App.go("lobby", {join: c}); }, code); await sleep(3000);
+    const ros = await a.evaluate(() => PNet.P.roster.map(r => r.name));
+    ok(ros.length === 2 && ros.filter(n => /Mila/.test(n)).length === 1, "Mila kommt mit neu geöffneter App zurück: ihr alter Platz, kein zweiter „Mila“", JSON.stringify(ros));
     await a.evaluate(() => { PNet.leave(true); App.go("games"); }); await b.evaluate(() => { PNet.leave(true); App.go("games"); });
     await clean([a, b], "Song raten online"); await a.context().close(); await b.context().close();
   },
@@ -1539,6 +1616,180 @@ const PARTS = {
   },
 
   /* ---------- jede Seite einmal öffnen, am Handy und am PC ---------- */
+  /* ---------- Briefkasten (Wunsch von Nat): scannen, die KI liest und legt ab, Fristen, Suche, weitergeben ---------- */
+  async brief(browser){
+    await fetch(L.BASE + "/__fake/admin?u=" + ID.tester + "&on=1");
+    const m0 = await L.open(browser, "mila"); await sleep(3500);
+    ok(await has(m0, '#tabbar [data-t="tipp"]') && !(await has(m0, '#tabbar [data-t="brief"]')), "ohne Briefkasten: unten bleibt das Tippspiel");
+    await clean(m0, "Briefkasten (ohne)"); await m0.context().close();
+    const page = await L.open(browser, "tester"); await sleep(3500);
+    ok(await has(page, '#tabbar [data-t="brief"]') && !(await has(page, '#tabbar [data-t="tipp"]')), "unten: Briefe statt Tippspiel");
+    await page.evaluate(() => openSheet()); await sleep(400);
+    ok(await has(page, '#sheet [data-s="tipp"]'), "das Tippspiel steht jetzt unter Mehr"); await page.evaluate(() => { const s = document.getElementById("sheet"); if (s) s.remove(); document.querySelectorAll(".sheet-bg,.sheetbg").forEach(e => e.remove()); });
+    await page.goto(L.BASE + "/#brief"); await sleep(2500);
+    ok(/Briefkasten ist leer/.test(await txt(page, "#main")), "leerer Briefkasten erklärt, wie es geht", (await txt(page, "#main")).slice(0, 200)); await page.shot("brief-leer");
+    /* the letter finder (OpenCV): a white sheet lying askew on a dark table is found, cut out and made straight */
+    const det = await page.evaluate(async () => { const c = document.createElement("canvas"); c.width = 1600; c.height = 1200; const x = c.getContext("2d"); x.fillStyle = "#5a3d24"; x.fillRect(0, 0, 1600, 1200);
+      for (let i = 0; i < 60; i++){ x.fillStyle = "rgba(0,0,0," + (Math.random() * .15) + ")"; x.fillRect(0, i * 20, 1600, 8); }
+      const P = [[420, 180], [1180, 260], [1120, 1100], [360, 1020]]; x.beginPath(); P.forEach((p, i) => x[i ? "lineTo" : "moveTo"](p[0], p[1])); x.closePath(); x.fillStyle = "#f6f4ef"; x.fill();
+      x.fillStyle = "#333"; for (let i = 0; i < 14; i++) x.fillRect(480 + i * 3, 300 + i * 50, 500, 10);
+      const cv = (await Brief._t.loadCv()).cv, q = Brief._t.findDoc(cv, c, 480), o = q && Brief._t.warp(cv, c, q);
+      return {q: q && q.map(p => [Math.round(p.x), Math.round(p.y)]), w: o && o.width, h: o && o.height}; });
+    const near = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]) < 30;
+    ok(det.q && [[420, 180], [1180, 260], [1120, 1100], [360, 1020]].every((p, i) => near(p, det.q[i])) && det.h > det.w, "Brief-Erkennung: schief liegendes Blatt gefunden, alle vier Ecken, gerade ausgeschnitten", JSON.stringify(det));
+    /* like a scanner: yellowish paper with a shadow over one half turns white and even, the writing stays dark */
+    const sc = await page.evaluate(async () => { const c = document.createElement("canvas"); c.width = 900; c.height = 1200; const x = c.getContext("2d");
+      const g = x.createLinearGradient(0, 0, 900, 0); g.addColorStop(0, "#d9cba2"); g.addColorStop(1, "#8f8466"); x.fillStyle = g; x.fillRect(0, 0, 900, 1200);
+      x.fillStyle = "#2a2620"; for (let i = 0; i < 20; i++) x.fillRect(80, 100 + i * 50, 740, 8);
+      const px = (cc, X, Y) => [...cc.getContext("2d").getImageData(X, Y, 1, 1).data].slice(0, 3);
+      const before = [px(c, 60, 60), px(c, 840, 60)], cv = (await Brief._t.loadCv()).cv, o = Brief._t.enhance(cv, c, false);
+      return {before, light: px(o, 60, 60), shade: px(o, 840, 60), ink: px(o, 400, 102)}; });
+    const white = p => p.every(v => v > 232) && Math.max(...p) - Math.min(...p) < 12;
+    ok(white(sc.light) && white(sc.shade) && sc.ink.every(v => v < 90), "Bild wie gescannt: Papier weiß ohne Gelbstich und Schatten, Schrift dunkel", JSON.stringify(sc));
+    /* scanning with the camera (the test camera shows a test picture): two pages, „Nächster Brief“, one page, Fertig. Nobody waits. */
+    await page.tap("#bkscan"); await sleep(800);
+    ok(await has(page, ".bk-scan #bkhow:not([hidden])"), "beim ersten Mal: kleine Anleitung mit Film"); await page.shot("brief-anleitung");
+    await page.tap("#bkgo"); await sleep(2500);
+    ok(await page.evaluate(() => { const v = document.querySelector(".bk-vid"); return !!v && v.videoWidth > 0; }), "die Kamera läuft im App-Fenster");
+    ok(!(await has(page, "#bknext:not([hidden])")), "ohne Seite noch kein „Nächster Brief“");
+    await page.tap("#bkshut"); await sleep(1500); await page.tap("#bkshut"); await sleep(1500);
+    ok(/2/.test(await txt(page, "#bkstack")) && await has(page, "#bknext:not([hidden])"), "zwei Seiten aufgenommen, „Nächster Brief“ ist da", await txt(page, "#bkstack")); await page.shot("brief-kamera");
+    await page.tap("#bknext"); await sleep(900);
+    ok(await has(page, ".bk-scan") && /unterwegs/.test(await txt(page, "#bkhint")), "Nächster Brief: Kamera bleibt an, Brief 1 ist unterwegs", await txt(page, "#bkhint"));
+    await page.tap("#bkshut"); await sleep(1500); await page.shot("brief-kamera-2");
+    const t0 = Date.now(); await page.tap("#bkdone"); await sleep(300);
+    ok(!(await has(page, ".bk-scan")) && !(await has(page, ".kc-ov-full")) && Date.now() - t0 < 2000, "Fertig: sofort zurück im Briefkasten, kein Warten");
+    await page.waitForSelector(".bk-note", {timeout: 15000}).catch(() => {}); const nt = await txt(page, ".bk-note"); await page.shot("brief-erfasst");
+    ok(/Neue[rn]? Brief/.test(nt) && /hkk/.test(nt), "oben kommt „Neuer Brief erfasst“ mit dem Namen", nt);
+    await page.waitForFunction(() => Brief.letters.length >= 2 && Brief.letters.every(l => l.state === "done"), null, {timeout: 15000}).catch(() => {});
+    let L1 = await L.table("mail_letters");
+    ok(L1.length === 2 && L1.every(l => l.state === "done" && l.user_id === ID.tester && l.folder === "Krankenkasse & Gesundheit/hkk" && l.amount === 84.5 && l.emb && (l.ai || {}).v === 2) && L1.map(l => l.pages).sort().join() === "1,2",
+      "zwei Briefe gelesen und abgelegt (2 Seiten und 1 Seite), mit Betrag, Ordner, Suchvektor", JSON.stringify(L1.map(l => [l.pages, l.state, l.folder, l.amount, !!l.emb])));
+    ok((await L.table("mail_folders")).some(f => f.path === "Krankenkasse & Gesundheit/hkk" && f.icon === "gesundheit"), "den Ordner hat die KI angelegt, mit eigenem Icon (kein Emoji)");
+    let log = await (await fetch(L.BASE + "/__fake/brief-log")).json();
+    ok(log.read.slice().sort().join() === "1,2" && log.push.filter(p => !p.failed).length === 2, "jeder Brief einmal gelesen (alle Seiten an die KI), je ein Push „Neuer Brief erfasst“", JSON.stringify({read: log.read, push: log.push}));
+    const l2 = L1.find(l => l.pages === 2) || {};
+    const pdf = await page.evaluate(async p => { const {data} = await ChessSite.sb.storage.from("briefe").download(p); const t = await data.text(); return {head: t.includes("%PDF-1.4") ? "%PDF-1.4" : t.slice(0, 8), count: (/\/Count (\d+)/.exec(t) || [])[1], imgs: (t.match(/\/DCTDecode/g) || []).length}; }, l2.file_path);
+    ok(pdf.head.startsWith("%PDF-1.4") && pdf.count === "2" && pdf.imgs === 2, "ein PDF mit beiden Seiten in Reihenfolge", JSON.stringify(pdf));
+    ok(await page.evaluate(() => Brief.letters.every(l => Brief._t.thumbW(l.thumb) >= 330)), "Vorschaubilder scharf (statt 230 jetzt mindestens 330 Pixel breit)", await page.evaluate(() => Brief.letters.map(l => Brief._t.thumbW(l.thumb)).join()));
+    await page.locator(".bk-note").click().catch(() => {}); await sleep(900); await closeSheets(page); await sleep(300);
+    /* the list: to do, the tabs, own icons instead of emojis */
+    ok(/84,50 € überweisen/.test(await txt(page, ".bk-todo")) && /in [45] Tagen fällig/.test(await txt(page, ".bk-todo")), "Zu erledigen: 84,50 € überweisen, in 5 Tagen (kurz vor Mitternacht 4)", await txt(page, ".bk-todo")); await page.shot("brief-liste");
+    await page.tap('[data-tb="folders"]'); await sleep(300); ok(/Krankenkasse & Gesundheit/.test(await txt(page, "#bkbody")) && await has(page, "#bkbody .bk-fh .bk-ic svg"), "Ordneransicht zeigt den Ordner mit Icon"); await page.shot("brief-ordner");
+    await page.tap('[data-tb="labels"]'); await sleep(300); ok(/Beitrag/.test(await txt(page, "#bkbody")), "Labels zeigen die Schlagwörter"); await page.tap('[data-tb="new"]'); await sleep(300);
+    const emo = await page.evaluate(() => (document.querySelector("#main").innerText.match(/\p{Extended_Pictographic}/gu) || []).join(""));
+    ok(!emo, "keine Emojis im Briefkasten", emo);
+    /* four photos from the gallery in one go, but two letters: the server separates them, each with its own name and PDF */
+    /* a photo of a page: white paper with lines of writing on a table */
+    const png = Buffer.from((await page.evaluate(() => { const c = document.createElement("canvas"); c.width = 900; c.height = 1200; const x = c.getContext("2d"); x.fillStyle = "#6b4f33"; x.fillRect(0, 0, 900, 1200);
+      x.fillStyle = "#f4f1ea"; x.fillRect(90, 80, 720, 1020); x.fillStyle = "#333"; for (let i = 0; i < 16; i++) x.fillRect(150, 160 + i * 55, 560 - (i % 3) * 90, 9); return c.toDataURL("image/png"); })).split(",")[1], "base64");
+    let fc = page.waitForEvent("filechooser", {timeout: 5000}).catch(() => null); await page.tap("#bkgal2"); let ch = await fc;
+    ok(!!ch && await page.evaluate(() => { const i = document.getElementById("bkfile"); return !!i && i.multiple && !i.hasAttribute("capture"); }), "Galerie-Knopf: mehrere Bilder wählbar");
+    if (ch) await ch.setFiles([1, 2, 3, 4].map(i => ({name: "s" + i + ".png", mimeType: "image/png", buffer: png})));
+    await page.waitForFunction(() => Brief.letters.length >= 4 && Brief.letters.every(l => l.state === "done"), null, {timeout: 20000}).catch(() => {}); await sleep(600);
+    const nt2 = await txt(page, ".bk-note"); await page.shot("brief-getrennt");
+    L1 = await L.table("mail_letters"); log = await (await fetch(L.BASE + "/__fake/brief-log")).json();
+    const fa = L1.find(l => l.title === "Einkommensteuerbescheid 2025"), hk = L1.filter(l => l.title === "hkk Zahlungserinnerung November" && l.created_at === (fa || {}).created_at)[0];
+    ok(L1.length === 4 && fa && hk && fa.pages === 2 && hk.pages === 2 && fa.file_path !== hk.file_path && fa.folder === "Steuern & Finanzamt/Finanzamt Freising", "vier Fotos, zwei Briefe: getrennt, jeder mit eigenem Namen, eigenem PDF und Ordner", JSON.stringify(L1.map(l => [l.title, l.pages, l.folder])));
+    ok(/2 neue Briefe erfasst/.test(nt2) && /Einkommensteuerbescheid/.test(nt2), "oben: „2 neue Briefe erfasst“ mit beiden Namen", nt2);
+    ok(log.read.includes(4) && log.deleted.length === 1 && !log.files.includes(log.deleted[0]), "alle vier Fotos an die KI, das alte gemeinsame PDF ist weg", JSON.stringify(log));
+    const pf = await page.evaluate(async p => { const {data} = await ChessSite.sb.storage.from("briefe").download(p); return (/\/Count (\d+)/.exec(await data.text()) || [])[1]; }, fa && fa.file_path);
+    ok(pf === "2", "das PDF des Steuerbescheids hat seine zwei Seiten", pf);
+    ok((await L.table("mail_folders")).some(f => f.path === "Steuern & Finanzamt/Finanzamt Freising" && f.icon === "steuer"), "neuer Ordner fürs Finanzamt mit Steuer-Icon");
+    await page.waitForFunction(() => Brief.letters.every(l => Brief._t.thumbW(l.thumb) >= 330), null, {timeout: 10000}).catch(() => {});
+    ok(await page.evaluate(() => Brief.letters.every(l => Brief._t.thumbW(l.thumb) >= 330)), "auch der abgetrennte Brief hat eine scharfe Vorschau", await page.evaluate(() => Brief.letters.map(l => Brief._t.thumbW(l.thumb)).join()));
+    await page.evaluate(() => document.querySelectorAll(".bk-note").forEach(e => e.remove()));
+    /* the AI ran out of room in the middle of the text: the letter is still sorted (only the text is missing) */
+    await fetch(L.BASE + "/__fake/brief-cut?n=1");
+    fc = page.waitForEvent("filechooser", {timeout: 5000}).catch(() => null); await page.tap("#bkgal2"); ch = await fc; if (ch) await ch.setFiles([{name: "c.png", mimeType: "image/png", buffer: png}]);
+    await page.waitForFunction(() => Brief.letters.length >= 5 && Brief.letters.every(l => l.state === "done"), null, {timeout: 20000}).catch(() => {});
+    L1 = await L.table("mail_letters"); const cut = L1.find(l => (l.ai || {}).cut);
+    ok(cut && cut.state === "done" && cut.folder === "Krankenkasse & Gesundheit/hkk" && cut.amount === 84.5, "Antwort der KI abgeschnitten: Brief trotzdem gelesen und abgelegt", JSON.stringify(L1.map(l => [l.title, l.state, (l.ai || {}).cut])));
+    /* the app was closed while sending: the letter waits on the phone and goes out at the next start */
+    const jid = await page.evaluate(async () => { const c = document.createElement("canvas"); c.width = 600; c.height = 800; const x = c.getContext("2d"); x.fillStyle = "#fff"; x.fillRect(0, 0, 600, 800);
+      const url = c.toDataURL("image/jpeg", .8), id = crypto.randomUUID(); await Brief.Q.put({id, user: ChessSite.getSession().user.id, created_at: new Date().toISOString(), pages: 1, thumb: url, pdf: Brief._t.pdf([{url, w: 600, h: 800}])}); return id; });
+    await page.reload(); await sleep(3000); await page.goto(L.BASE + "/#brief"); await page.waitForFunction(id => (Brief.letters.find(l => l.id === id) || {}).state === "done", jid, {timeout: 20000}).catch(() => {});
+    ok(((await L.table("mail_letters", "id=eq." + jid))[0] || {}).state === "done" && !(await page.evaluate(() => Brief.Q.mine().then(j => j.length))), "App beim Hochladen geschlossen: beim nächsten Öffnen hochgeladen und gelesen");
+    /* letters photographed before (several pages, read the old way) are read once more and separated */
+    const oid = await page.evaluate(async () => { const pg = () => { const c = document.createElement("canvas"); c.width = 600; c.height = 800; const x = c.getContext("2d"); x.fillStyle = "#fff"; x.fillRect(0, 0, 600, 800); return {url: c.toDataURL("image/jpeg", .8), w: 600, h: 800}; };
+      const me = ChessSite.getSession().user.id, id = crypto.randomUUID(), path = me + "/" + id + ".pdf";
+      await ChessSite.sb.storage.from("briefe").upload(path, Brief._t.pdf([pg(), pg(), pg()]), {contentType: "application/pdf"});
+      const {error} = await ChessSite.sb.from("mail_letters").insert({id, user_id: me, scanned_by: me, created_at: "2026-11-28T17:00:00Z", pages: 3, file_path: path, title: "Brief vom 28.11.2026", folder: "Unsortiert", ai: {error: "bad json from google/gemini-2.5-flash"}});
+      return error ? "error " + error.message : id; });
+    await page.reload(); await sleep(3000); await page.goto(L.BASE + "/#brief"); await page.waitForFunction(() => Brief.letters.length >= 8 && Brief.letters.every(l => l.state === "done"), null, {timeout: 20000}).catch(() => {});
+    L1 = await L.table("mail_letters"); const parts = L1.filter(l => l.id === oid || ((l.ai || {}).split || {}).of === oid);
+    ok(parts.length === 2 && parts.every(l => l.state === "done" && l.folder !== "Unsortiert") && parts.map(l => l.pages).sort().join() === "1,2", "alter unsortierter Brief: neu gelesen, getrennt und einsortiert", JSON.stringify(parts.map(l => [l.title, l.pages, l.folder])));
+    await page.evaluate(() => document.querySelectorAll(".bk-note").forEach(e => e.remove()));
+    /* search: words at once, meaning with Enter (with an answer) */
+    await page.fill("#bkq", "hkk"); await sleep(300); ok((await page.locator("#bkbody .bk-li").count()) >= 4, "Suche nach Wörtern: die hkk-Briefe sofort", await page.locator("#bkbody .bk-li").count());
+    await page.press("#bkq", "Enter"); await page.waitForSelector(".bk-ans p", {timeout: 10000}).catch(() => {});
+    ok(/84,50/.test(await txt(page, ".bk-ans")), "Frage mit Enter: Antwort aus den Briefen", await txt(page, ".bk-ans")); await page.shot("brief-suche");
+    await page.tap("#bkclr"); await sleep(300);
+    /* ticked off: no more reminders */
+    await page.locator(".bk-todo [data-tick]").first().tap(); await sleep(900);
+    ok((await L.table("mail_letters")).filter(l => l.task_done).length === 1, "abgehakt: als erledigt gespeichert");
+    /* open one: the letter itself in its own view (all pages, zoom), not a link that does nothing */
+    await page.evaluate(id => { App.go("brief", {id}); }, fa.id); await sleep(1200);
+    ok(/Brief vom/.test(await txt(page, ".dsheet")) && /fotografiert/.test(await txt(page, ".dsheet")) && await has(page, ".dsheet .bk-st .bk-ic svg"), "Brief öffnen: Briefdatum, wann fotografiert, Icon statt Emoji", (await txt(page, ".dsheet")).slice(0, 200));
+    ok(await page.evaluate(() => (document.querySelector("#bkbig") || {}).src.startsWith("blob:")), "oben die scharfe erste Seite statt der kleinen Vorschau"); await page.shot("brief-detail");
+    await page.tap("#bkpdf"); await page.waitForSelector(".bk-view [data-pg]", {timeout: 8000}).catch(() => {}); await sleep(400);
+    ok((await page.locator(".bk-view [data-pg]").count()) === 2 && /Seite 1 von 2/.test(await txt(page, "#bkvn")), "Ansehen: beide Seiten in der App, mit Seitenzahl", await txt(page, "#bkvn")); await page.shot("brief-ansicht");
+    await page.locator("#bkvsc").dblclick({position: {x: 150, y: 200}}); await sleep(300);
+    ok(await page.evaluate(() => parseFloat(document.querySelector("#bkvpg").style.width) > 200), "Doppeltippen zoomt hinein", await page.evaluate(() => document.querySelector("#bkvpg").style.width));
+    await page.locator(".bk-view [data-x]").tap(); await sleep(300); ok(!(await has(page, ".bk-view")), "Ansicht schließt");
+    ok(await has(page, ".dsheet #bkgive"), "danach ist der Brief noch offen", await page.evaluate(() => App.route + " · " + document.querySelectorAll(".dsheet").length + " Karten · " + location.hash + " · " + [...document.querySelectorAll(".dsheet")].map(d => d.innerText.slice(0, 300).replace(/\s+/g, " ")).join(" | ") + " · Freunde " + (typeof Social !== "undefined" && Social.data && Social.data.friends ? Social.data.friends.length : "?")));
+    if (!(await has(page, ".dsheet #bkgive"))){ await page.evaluate(id => Brief._t.sheet && Brief._t.sheet(id), fa.id); await sleep(800); }
+    /* hand one to Mila */
+    await page.tap("#bkgive"); await sleep(500); await page.locator(".dsheet [data-g]").filter({hasText: "Mila"}).first().tap(); await sleep(1000);
+    const L2 = await L.table("mail_letters"); ok(L2.filter(l => l.user_id === ID.mila).length === 1 && L2.filter(l => l.user_id === ID.tester).length === L2.length - 1, "an Mila weitergegeben: der Brief gehört jetzt ihr", JSON.stringify(L2.map(l => l.user_id === ID.mila ? "mila" : "tester")));
+    await clean(page, "Briefkasten"); await page.context().close();
+    const m1 = await L.open(browser, "mila"); await sleep(3500);
+    ok(await has(m1, '#tabbar [data-t="brief"]'), "Mila hat jetzt einen Brief, also auch den Briefkasten");
+    await m1.goto(L.BASE + "/#brief"); await sleep(2000); ok(/Einkommensteuerbescheid/.test(await txt(m1, "#bkbody")), "Mila sieht den Brief");
+    await clean(m1, "Briefkasten (Mila)"); await m1.context().close();
+    await fetch(L.BASE + "/__fake/admin?u=" + ID.tester + "&on=0");
+  },
+
+  /* ---------- Brief scannen direkt im Kalorien-Tracker, für alle (Wunsch von Nat, 29.11.2026) ---------- */
+  async briefbox(browser){
+    const page = await L.open(browser, "mila"); await sleep(3500);
+    ok(!(await has(page, '#tabbar [data-t="brief"]')) && await has(page, '#tabbar [data-t="tipp"]'), "Mila hat noch keine Briefe: unten bleibt das Tippspiel");
+    await page.evaluate(() => App.go("kcal")); await page.waitForSelector("#kcbrief", {timeout: 8000}).catch(() => {}); await sleep(400);
+    ok(/Brief scannen/.test(await txt(page, ".kc-btns #kcbrief")) && !/Frag Nat/.test(await txt(page, ".kc-btns")) && await has(page, "#kcai"), "Kachel „Brief scannen“ statt „Frag Nat“, Frag Nat bleibt als Zeile darunter", await txt(page, ".kc-btns"));
+    await page.locator("#kcbrief").scrollIntoViewIfNeeded(); await page.shot("briefbox-kacheln");
+    await page.tap("#kcbrief"); await sleep(900);
+    ok(await has(page, ".bk-scan"), "ein Tipp: der Scanner ist offen");
+    if (await has(page, "#bkgo")) await page.tap("#bkgo"); await sleep(2200);
+    await page.tap("#bkshut"); await sleep(1500); await page.tap("#bkdone"); await sleep(400);
+    ok(!(await has(page, ".bk-scan")) && ["kcal", "home"].includes(await page.evaluate(() => App.route)) && await has(page, "#kcbrief"), "Fertig: zurück im Kalorien-Tracker, kein Warten", await page.evaluate(() => App.route));
+    await page.waitForSelector(".bk-note", {timeout: 15000}).catch(() => {}); await page.shot("briefbox-erfasst");
+    ok(/Neuer Brief erfasst/.test(await txt(page, ".bk-note")), "oben: „Neuer Brief erfasst“", await txt(page, ".bk-note"));
+    const L1 = await L.table("mail_letters"); ok(L1.length === 1 && L1[0].user_id === ID.mila && L1[0].state === "done", "Mila darf scannen (ohne Freischaltung), der Brief ist ihrer und gelesen", JSON.stringify(L1.map(l => [l.user_id === ID.mila, l.state])));
+    ok(await has(page, '#tabbar [data-t="brief"]'), "mit dem ersten Brief kommt unten der Tab „Briefe“");
+    await clean(page, "Brief-Kachel"); await page.context().close();
+  },
+
+  /* ---------- Benachrichtigungen einstellen (Wunsch von Nat): ankreuzen, gilt für alle Geräte, Pflicht-Arten nicht abschaltbar ---------- */
+  async benachrichtigung(browser){
+    const page = await L.open(browser, "tester", {route: "#settings"}); await sleep(1200);
+    await page.waitForSelector("#notifSet [data-nt]", {timeout: 8000}).catch(() => {});
+    const t = await txt(page, "#notifSet"); await page.shot("benachrichtigungen");
+    ok(/Chat|Chat messages/.test(t) && /Bundesliga/.test(t) && /Haushalt|Household/.test(t), "Einstellungen: Liste der Benachrichtigungen mit Chat, Bundesliga, Haushalt", t.slice(0, 300));
+    ok(await page.evaluate(() => { const l = [...document.querySelectorAll("#notifSet .nt-row.lock input")]; return l.length === 3 && l.every(i => i.disabled && i.checked); }), "Einladungen, Neues und Feedback-Antworten sind an und nicht abschaltbar");
+    await page.locator('#notifSet [data-nt="messages"]').click(); await sleep(800);
+    let n = await L.table("chess_notify"); ok(n.length === 1 && n[0].user_id === ID.tester && n[0].prefs.messages === false, "Chat-Nachrichten aus: für die Person gespeichert", JSON.stringify(n));
+    await page.locator('#notifSet [data-ntc="tipp.bl"]').click(); await sleep(800);
+    n = await L.table("chess_notify"); ok(n[0].prefs["tipp.bl"] === false && n[0].prefs.messages === false, "Bundesliga-Erinnerung aus, Chat bleibt aus", JSON.stringify(n[0].prefs));
+    ok(!(await has(page, '#notifSet [data-ntc="tipp.bl"].on')) && await has(page, '#notifSet [data-ntc="tipp.cl"].on'), "Bundesliga ist abgewählt, Champions League bleibt an");
+    await page.locator('#notifSet [data-nt="tipp"]').click(); await sleep(800);
+    ok(await page.evaluate(() => [...document.querySelectorAll("#notifSet [data-ntc]")].every(b => b.disabled)), "Tippspiel ganz aus: die Sportarten sind ausgegraut");
+    await page.locator('#notifSet [data-nt="k:fpush"]').click(); await sleep(800);
+    const kp = (await L.table("kcal_profile", "user_id=eq." + ID.tester))[0] || {}; ok(kp.fpush === false, "„Wenn Freunde essen“ aus: im Kalorien-Profil gespeichert", JSON.stringify([kp.fpush]));
+    await page.reload(); await sleep(1500); await page.waitForSelector("#notifSet [data-nt]", {timeout: 8000}).catch(() => {});
+    ok(await page.evaluate(() => { const q = s => document.querySelector(s); return !q('#notifSet [data-nt="messages"]').checked && !q('#notifSet [data-nt="tipp"]').checked && !q('#notifSet [data-nt="k:fpush"]').checked && q('#notifSet [data-nt="hearts"]').checked; }), "nach dem Neuladen steht alles noch so da");
+    await clean(page, "Benachrichtigungen"); await page.context().close();
+  },
+
   async seiten(browser){
     for (const desktop of [false, true]){
       const page = await L.open(browser, "tester", {desktop}), routes = await page.evaluate(() => Object.keys(Views)), broken = [];

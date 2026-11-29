@@ -15,7 +15,7 @@ const ROOT = path.resolve(__dirname, "..", ".."), PORT = Number(process.env.PORT
 process.env.AI_KEY = process.env.AI_KEY || "fake";
 
 let db, stored, sockets = new Set(), delay = Number(process.env.FAKE_DELAY || 0);
-function reset(){ db = new DB({pending: process.env.FAKE_PENDING === "1" || reset.pending}); stored = new Map(); require("./seed")(db); db.onChange(pgChange); sockets.forEach(s => s.close()); }
+function reset(){ global.__briefRead = []; global.__mailPush = []; global.__stored = []; global.__deleted = []; global.__briefCut = 0; db = new DB({pending: process.env.FAKE_PENDING === "1" || reset.pending}); stored = new Map(); require("./seed")(db); db.onChange(pgChange); sockets.forEach(s => s.close()); }
 
 /* ---------- sign-in ---------- */
 const b64 = o => Buffer.from(JSON.stringify(o)).toString("base64url");
@@ -127,6 +127,27 @@ function ai(req){
   /* Frag Nat: answers with what arrived (the newest weight, how many days, the question), so a test can see the data went along */
   if (kind === "answer"){ global.__aiChat = (global.__aiChat || []).concat([user]); const kg = (/Gewicht \(neueste zuerst\): \S+ ([\d.,]+) kg/.exec(user) || [])[1], q = (/FRAGE: (.*)$/m.exec(user) || [])[1] || "", days = (user.split("Tage mit Einträgen")[1] || "").split("\n").filter(l => /^\d{4}-/.test(l)).length;
     return {answer: `Zu „${q}“: Dein letztes Gewicht ist **${kg || "?"} kg**, ${days} Tage sind eingetragen.\n- Wieg dich morgens nüchtern\n- Achte auf den Wochenschnitt`, more: ["Und am Wochenende?", "Wie viel Protein brauche ich?"]}; }
+  /* Briefkasten: every photographed letter is a payment reminder from the hkk; a question names the letters it got */
+  if (kind === "brief"){ global.__brief = (global.__brief || 0) + 1; const has = (/VORHANDENE ORDNER:\n([\s\S]*?)\n\n/.exec(user) || [])[1] || "", fo = "Krankenkasse & Gesundheit/hkk";
+    const due = new Date(Date.now() + 5 * 864e5).toISOString().slice(0, 10);
+    return {readable: true, title: "hkk Zahlungserinnerung November", sender: "hkk Krankenkasse", recipient: /Mila/.test(user) ? "Mila Muster" : "Nat Tester", kind: "Zahlungserinnerung", letter_date: "2026-11-20",
+      summary: "Die hkk erinnert an den offenen Beitrag für November.", labels: ["hkk", "Krankenkasse", "Beitrag", "Zahlungserinnerung", "2026"], folder: fo, folder_new: !has.includes(fo), folder_emoji: "🏥",
+      folder_about: "Post von der hkk", amount: 84.5, currency: "€", due_date: due, action: "84,50 € überweisen", reference: "KV-123456", iban: "DE12 3456 7890 1234 5678 90",
+      text: "hkk Krankenkasse\nZahlungserinnerung\nBitte überweisen Sie 84,50 € bis zum Fälligkeitsdatum.", confidence: .9, question: "", options: []}; }
+  /* mode "read": the photos of one stack. Three or more photos are two letters (the hkk reminder on photos 1–2, the tax office
+     on the rest), fewer are the hkk reminder alone; the photos are counted, so a test sees that all of them arrived */
+  if (kind === "brief_read"){ const n = c0.filter(x => x && x.type === "image_url").length; global.__briefRead = (global.__briefRead || []).concat([{n, user}]);
+    const has = (/VORHANDENE ORDNER:\n([\s\S]*?)\n\n/.exec(user) || [])[1] || "", fo = "Krankenkasse & Gesundheit/hkk", due = new Date(Date.now() + 5 * 864e5).toISOString().slice(0, 10);
+    const hkk = {title: "hkk Zahlungserinnerung November", sender: "hkk Krankenkasse", recipient: /Mila/.test(user) ? "Mila Muster" : "Nat Tester", kind: "Zahlungserinnerung", letter_date: "2026-11-20",
+      summary: "Die hkk erinnert an den offenen Beitrag für November.", labels: ["hkk", "Krankenkasse", "Beitrag", "Zahlungserinnerung", "2026"], folder: fo, folder_new: !has.includes(fo), folder_icon: "gesundheit",
+      folder_about: "Post von der hkk", amount: 84.5, currency: "€", due_date: due, action: "84,50 € überweisen", reference: "KV-123456", iban: "DE12 3456 7890 1234 5678 90", confidence: .9, question: "", options: []};
+    const fa = {title: "Einkommensteuerbescheid 2025", sender: "Finanzamt Freising", recipient: "Nat Tester", kind: "Steuerbescheid", letter_date: "2026-09-30", summary: "Der Bescheid über die Einkommensteuer 2025.",
+      labels: ["Finanzamt", "Einkommensteuer", "2025"], folder: "Steuern & Finanzamt/Finanzamt Freising", folder_new: true, folder_icon: "steuer", folder_about: "Post vom Finanzamt", amount: -1, currency: "€",
+      due_date: "", action: "", reference: "115/246/30178", iban: "", confidence: .95, question: "", options: []};
+    const letters = n >= 3 ? [Object.assign({pages: [1, 2]}, hkk), Object.assign({pages: Array.from({length: n - 2}, (_, i) => i + 3)}, fa)] : [Object.assign({pages: Array.from({length: n}, (_, i) => i + 1)}, hkk)];
+    return {readable: true, seen: Array.from({length: n}, (_, i) => ({photo: i + 1, sender: i < 2 ? "hkk" : "Finanzamt Freising", date: "", page_mark: "", starts_letter: i === 0 || i === 2})), letters,
+      texts: letters.map((l, i) => ({letter: i + 1, text: l.sender + "\n" + l.title + "\nBitte überweisen Sie 84,50 € bis zum Fälligkeitsdatum."}))}; }
+  if (kind === "brief_answer"){ const ids = [...user.matchAll(/^id ([0-9a-f-]{36})$/gm)].map(m => m[1]); return {answer: ids.length ? "Die hkk will 84,50 € von dir." : "Nichts gefunden.", ids}; }
   /* a photographed nutrition table: the numbers "printed" on the test pack */
   if (kind === "label") return {readable: true, name: "Skyr Vanille", brand: "Milbona", unit: "g", kcal: 76, kj: 322, fat: 0.2, satfat: 0.1, carbs: 9.4, sugar: 9.1, fiber: -1, protein: 9.0, salt: 0.13};
   if (kind === "shop"){ const words = said.split(/,| und /).map(s => s.trim()).filter(Boolean), dish = words.filter(w => /lasagne|chili|kuchen|pizza/i.test(w));
@@ -161,7 +182,7 @@ function ai(req){
     return {title: said.split(/\s+/).slice(0, 4).join(" "), emoji: "🍇", items, kcal: 0, carbs: 0, protein: 0, fat: 0, minutesAgo: 0, note: ""}; }
   return {title: said.split(/\s+/).slice(0, 4).join(" ") || "Mahlzeit", emoji: "🥐", items: [it("Brötchen", "2 Stück (120 g)", 332, 66, 10.8, 2.2), it("Nutella", "30 g", 162, 17.3, 1.9, 9.3), it("Kakao", "1 Glas (250 ml)", 180, 24, 8.5, 5.5)], kcal: 674, carbs: 107.3, protein: 21.2, fat: 17, minutesAgo: 0, note: ""};
 }
-const realFetch = global.fetch, json = (o, status = 200) => new Response(JSON.stringify(o), {status, headers: {"content-type": "application/json"}});
+const realFetch = global.fetch, json = (o, status = 200) => status === 204 ? new Response(null, {status}) : new Response(JSON.stringify(o), {status, headers: {"content-type": "application/json"}});
 global.fetch = async (url, init = {}) => {
   url = String(url);
   /* Spotify's public embed page of a playlist: "pl1…" has Queen and Nena, "pl2…" Queen and a-ha (two Queen songs in both);
@@ -173,6 +194,15 @@ global.fetch = async (url, init = {}) => {
     const data = {props: {pageProps: {state: {data: {entity: {type: "playlist", name: id === "pl1aaaaaaaaaaa" ? "Nats Mix" : "Milas Lieblinge", trackList: L.map(([title, subtitle]) => ({uri: "spotify:track:x", title, subtitle, duration: 200000}))}}}}}};
     return new Response(`<!doctype html><html><head><title>Spotify Embed</title></head><body><div id="root"></div><script id="__NEXT_DATA__" type="application/json">${JSON.stringify(data)}</script></body></html>`, {status: 200, headers: {"content-type": "text/html"}}); }
   if (/supabase\.co\/auth\/v1\/user/.test(url)){ const u = db.users.find(x => x.id === uidOf((init.headers || {}).Authorization)); return u ? json(userJSON(u)) : json({msg: "invalid JWT"}, 401); }
+  /* the server function reads and writes the private bucket as the signed-in person (api/brief.js, mode "read") */
+  if (/supabase\.co\/storage\/v1\/object\//.test(url)){ const U = new URL(url), hd = init.headers || {}, uid = uidOf(hd.Authorization), m = init.method || "GET";
+    if (!uid) return json({statusCode: "403", error: "Unauthorized", message: "invalid JWT"}, 400);
+    const k = decodeURIComponent(U.pathname.split("/storage/v1/object/")[1]).replace(/^(public|sign|authenticated)\//, "");
+    if (!k.startsWith("briefe/" + uid + "/") && m !== "GET") return json({statusCode: "403", error: "Unauthorized", message: "new row violates row-level security policy"}, 400);
+    if (m === "POST" || m === "PUT"){ if (stored.has(k) && hd["x-upsert"] !== "true") return json({statusCode: "409", error: "Duplicate", message: "The resource already exists"}, 409);
+      stored.set(k, {data: Buffer.from(init.body), type: hd["Content-Type"] || "application/octet-stream"}); global.__stored = (global.__stored || []).concat([k]); return json({Key: k}); }
+    if (m === "DELETE"){ stored.delete(k); global.__deleted = (global.__deleted || []).concat([k]); return json({message: "Successfully deleted"}); }
+    const f = stored.get(k); return f ? new Response(f.data, {status: 200, headers: {"content-type": f.type}}) : json({statusCode: "404", error: "not_found", message: "Object not found"}, 400); }
   /* the server function asks the database as the signed-in person (the shared food database) */
   if (/supabase\.co\/rest\/v1\//.test(url)){ const U = new URL(url), name = U.pathname.split("/rest/v1/")[1], uid = uidOf((init.headers || {}).Authorization), bd = init.body ? JSON.parse(init.body) : null;
     try { const r = name.startsWith("rpc/") ? db.rpc(name.slice(4), bd || {}, uid) : db.rest(init.method || "GET", name, U.searchParams, bd, init.headers || {}, uid); return json(r.body, r.status); } catch(e) { return json(e.body || {message: String(e.message || e)}, e.status || 500); } }
@@ -189,7 +219,11 @@ global.fetch = async (url, init = {}) => {
   if (/ai-gateway\.vercel\.sh/.test(url)){ if (process.env.FAKE_AI_DOWN === "1") return json({error: "down"}, 503);
     /* like Gemini: an empty string in an enum makes the whole request fail (that took "Sprechen" down on 2026-11-11) */
     { const bad = []; (function walk(o, p){ if (!o || typeof o !== "object") return; if (Array.isArray(o.enum) && o.enum.some(v => v === "")) bad.push(p); for (const k in o) walk(o[k], p + "." + k); })(((JSON.parse(init.body).response_format || {}).json_schema || {}).schema, "schema");
-      if (bad.length) return json({error: {message: bad.map(b => "* GenerateContentRequest.generation_config.response_" + b + ".enum[0]: cannot be empty").join("\n"), type: "AI_APICallError"}}, 400); } return json({choices: [{message: {content: JSON.stringify(ai(JSON.parse(init.body)))}}]}); }
+      if (bad.length) return json({error: {message: bad.map(b => "* GenerateContentRequest.generation_config.response_" + b + ".enum[0]: cannot be empty").join("\n"), type: "AI_APICallError"}}, 400); }
+    { const rq = JSON.parse(init.body), kind = rq.response_format.json_schema.name; let content = JSON.stringify(ai(rq));
+      /* /__fake/brief-cut?n=…: the next answers for a letter stop in the middle of the text, like a model that ran out of room */
+      if (kind === "brief_read" && global.__briefCut > 0){ global.__briefCut--; content = content.slice(0, content.lastIndexOf('"text":"') + 20); }
+      return json({choices: [{message: {content}}]}); } }
   /* a category question from api/foods.js ("all green pestos"): off unless a test turns it on; then 30 jars of pesto around 472 kcal
      (one of them a mislabelled ready meal that the kcal window has to throw out), and nothing for every other category */
   if (/search\.openfoodfacts\.org/.test(url) && /categories_tags/.test(new URL(url).searchParams.get("q") || "")){ const q = new URL(url).searchParams.get("q");
@@ -248,6 +282,7 @@ const server = http.createServer((req, res) => {
       if (p === "/functions/v1/tipp-pm") return send(200, {n: 0});
       if (p.startsWith("/storage/v1/") || p.startsWith("/functions/v1/")) return send(200, {});
       if (p === "/api/kcal") return await vercel("kcal.js", req, res, q, raw);
+      if (p === "/api/brief") return await vercel("brief.js", req, res, q, raw);
       if (p === "/api/food") return await vercel("food.js", req, res, q, raw);
       if (p === "/api/foods") return await vercel("foods.js", req, res, q, raw);
       if (p === "/api/spotify") return await vercel("spotify.js", req, res, q, raw);
@@ -265,6 +300,8 @@ const server = http.createServer((req, res) => {
         if (q.get("street") != null) return q.get("city") === "Wang" ? J({termine}) : J({error: "unsupported"});
         const ort = q.get("ort"), str = q.get("strasse"), out = !ort ? {orte: ["Freising", "Moosburg", "Wang"]} : !str ? {ort, strassen: ["Ahornstraße", "Geiglbergstraße", "Ziegelbergstraße"]} : {ort, strasse: str, termine};
         res.writeHead(200, {"content-type": "application/json"}); return res.end(JSON.stringify(out)); }
+      if (p === "/__fake/brief-cut"){ global.__briefCut = Number(q.get("n") || 1); return send(200, {n: global.__briefCut}); }
+      if (p === "/__fake/brief-log") return send(200, {read: (global.__briefRead || []).map(x => x.n), push: global.__mailPush || [], stored: global.__stored || [], deleted: global.__deleted || [], files: [...stored.keys()]});
       if (p === "/__fake/off-cats"){ global.__offCats = q.get("on") === "1"; return send(200, {on: global.__offCats}); }
       /* ---- test helpers ---- */
       if (p === "/__fake/reset"){ reset.pending = q.get("pending") === "1"; reset(); return send(200, {ok: true}); }

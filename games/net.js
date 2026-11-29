@@ -10,6 +10,9 @@ const PNet = (() => {
   const ALPHA = "abcdefghjkmnpqrstuvwxyz23456789";
   const newCode = () => Array.from({length: 5}, () => ALPHA[Math.floor(Math.random() * ALPHA.length)]).join("");
   const link = code => location.origin + "/#p-" + code;
+  /* what this phone's app can do in a lobby: "rdy" = it has the ready button. A phone with an older app version can't say
+     "ready", so the host doesn't wait for it */
+  const CAP = ["rdy"];
 
   /* one realtime channel; reconnects by itself when the phone comes back from the background */
   function open(code, {onMsg, onPeers, onConn}){
@@ -38,7 +41,7 @@ const PNet = (() => {
   function host(game){
     leave(true);
     const code = newCode();
-    P = {code, isHost: true, game: game || "imposter", opts: Object.assign({}, defaults(game || "imposter"), (PG.st.onOpts || {})[game || "imposter"] || {}), roster: [{id: me, name: myName() || T("Host", "Gastgeber"), av: myAv(), uid: (typeof Social !== "undefined" && Social.me) || null}], on: new Set([me]), G: null, seq: 0, view: null, last: Date.now()};
+    P = {code, isHost: true, game: game || "imposter", opts: Object.assign({}, defaults(game || "imposter"), (PG.st.onOpts || {})[game || "imposter"] || {}), roster: [{id: me, name: myName() || T("Host", "Gastgeber"), av: myAv(), uid: (typeof Social !== "undefined" && Social.me) || null, cap: CAP}], on: new Set([me]), G: null, seq: 0, view: null, last: Date.now(), lob: {rdy: {}, d: {}, v: {}}};
     start(); save(); return P;
   }
   /* practice: just you and the bots, on this phone only (works offline too) */
@@ -49,7 +52,8 @@ const PNet = (() => {
   }
   function resume(){
     try { const r = JSON.parse(sessionStorage.getItem("chessnat-party-host") || "null"); if (!r || Date.now() - r.t > 3 * 3600e3) return false;
-      P = Object.assign(r.P, {isHost: true, on: new Set([me]), seq: 0, view: null}); start(); return true; } catch(e) { return false; }
+      /* go on counting from where the host stopped: the phones skip messages that look older than the last one they got */
+      P = Object.assign(r.P, {isHost: true, on: new Set([me]), seq: (+r.P.seq || 0) + 10, view: null}); P.lob = P.lob || {rdy: {}, d: {}, v: {}}; start(); return true; } catch(e) { return false; }
   }
   const save = () => { if (!P || !P.isHost || P.solo) return; try { const {conn, on, timer, beat, ...rest} = P; sessionStorage.setItem("chessnat-party-host", JSON.stringify({t: Date.now(), P: rest})); } catch(e) {} };
   const eng = () => P && PG.online[P.game];
@@ -59,28 +63,34 @@ const PNet = (() => {
     if (P.solo) P.conn = {send(){}, live: true, close(){}};
     else P.conn = open(P.code, {
       onMsg: m => { if (!P) return; if (m && m.t === "host") return clientMsg(m); P.isHost ? hostMsg(m) : clientMsg(m); },
-      onPeers: ids => { if (!P) return; P.on = new Set(ids.concat(me)); if (P.isHost) push(); else redraw(); },
+      onPeers: ids => { if (!P) return; P.on = new Set(ids.concat(me)); if (P.isHost){ seen(); push(); } else redraw(); },
       onConn: live => { if (!P) return; if (live){ if (P.isHost) push(true); else hello(); } redraw(); }});
     beat();
   }
   function beat(){
     clearInterval(P.beat);
     if (P.isHost){
-      P.beat = setInterval(() => { if (!P || !P.isHost) return; const e = eng(); let ch = false;
+      P.beat = setInterval(() => { if (!P || !P.isHost) return; const e = eng(); let ch = false; seen();
         if (P.G && e && e.tick){ try { ch = !!e.tick(P.G, api()); } catch(err) { console.error(err); } }
-        /* someone who has been gone for a while is out of the running round */
-        if (P.G && !P.solo && e && e.gone){ P.offT = P.offT || {}; P.roster.forEach(r => { if (r.id === me || P.on.has(r.id)){ delete P.offT[r.id]; return; } if (!P.offT[r.id]) P.offT[r.id] = Date.now(); else if (Date.now() - P.offT[r.id] > 45000 && P.G.ids.includes(r.id)){ try { e.gone(P.G, r.id, api()); } catch(err) {} ch = true; } }); }
+        /* someone who has been gone for a while is out of the running round; back again (the phone was in the background),
+           they play on (Nathan: nobody is thrown out of a round for answering a message) */
+        if (P.G && !P.solo && e && e.gone){ P.offT = P.offT || {}; P.roster.forEach(r => { if (r.id === me || P.on.has(r.id)){ delete P.offT[r.id];
+            if (e.back && P.G.ids.includes(r.id) && P.G.s && P.G.s.out && P.G.s.out[r.id]){ try { e.back(P.G, r.id, api()); } catch(err) {} ch = true; } return; }
+          if (!P.offT[r.id]) P.offT[r.id] = Date.now(); else if (Date.now() - P.offT[r.id] > 45000 && P.G.ids.includes(r.id)){ try { e.gone(P.G, r.id, api()); } catch(err) {} ch = true; } }); }
         if (ch || Date.now() - (P.sent || 0) > 2500) push(true); }, 1000);
     } else {
       P.beat = setInterval(() => { if (!P || P.isHost) return; if (!P.gotMe || Date.now() - P.last > 6000) hello();
-        /* the host is gone without a word: the first one still here takes over, everyone goes back to the lobby */
-        const m = P.msg; if (m && Date.now() - P.last > 15000 && !P.on.has(m.host)){ const left = m.players.filter(x => x.id !== m.host && (P.on.has(x.id) || x.id === me)).map(x => x.id).sort(); if (left[0] === me) takeOver({roster: m.players.filter(x => x.id !== m.host).map(x => ({id: x.id, name: x.name, av: x.av, uid: x.uid})), game: m.game, opts: m.opts, G: null, seq: m.seq + 5}, m.host); } }, 3000);
+        /* the host is gone without a word: the first one still here takes over, everyone goes back to the lobby. A host who only
+           switched apps for a moment (to send the link) gets time: 20 s in the lobby, 45 s while a round runs */
+        const m = P.msg; if (m && Date.now() - P.last > (m.lobby ? 20000 : 45000) && !P.on.has(m.host)){ const left = m.players.filter(x => x.id !== m.host && (P.on.has(x.id) || x.id === me)).map(x => x.id).sort(); if (left[0] === me) takeOver({roster: m.players.filter(x => x.id !== m.host).map(x => ({id: x.id, name: x.name, av: x.av, uid: x.uid})), game: m.game, opts: m.opts, G: null, seq: m.seq + 5}, m.host); } }, 3000);
     }
   }
   /* the host hands the party to someone else when leaving */
   function takeOver(snap, old){
-    if (!P) return; P.isHost = true; P.game = snap.game; P.opts = snap.opts || defaults(snap.game); P.roster = (snap.roster || []).map(r => r.id === old ? Object.assign({}, r, {gone: 1}) : r); if (!P.roster.some(r => r.id === me)) P.roster.unshift({id: me, name: P.name || myName() || T("Host", "Gastgeber"), av: myAv(), uid: (typeof Social !== "undefined" && Social.me) || null});
+    if (!P) return; P.isHost = true; P.game = snap.game; P.opts = snap.opts || defaults(snap.game); P.roster = (snap.roster || []).map(r => r.id === old ? Object.assign({}, r, {gone: 1}) : r); if (!P.roster.some(r => r.id === me)) P.roster.unshift({id: me, name: P.name || myName() || T("Host", "Gastgeber"), av: myAv(), uid: (typeof Social !== "undefined" && Social.me) || null, cap: CAP});
     P.G = snap.G || null; P.seq = snap.seq || 0; P.on = P.on || new Set([me]); P.on.add(me); P.view = null;
+    /* the lobby wishes and "ready"s were on the old host's phone: the others send theirs again by themselves (see clientMsg) */
+    P.lob = {rdy: {}, d: {}, v: {}}; if (P.myLob) lobIn(me, Object.assign({d: P.myLob.d}, P.myLob.v ? {v: P.myLob.v} : {}));
     if (P.G){ P.G.host = me; const e = eng(); if (e && e.gone) try { e.gone(P.G, old, api()); } catch(err) {} }
     beat(); save(); push(true); toast(T("You're the host now.", "Du bist jetzt Gastgeber."), 2500); }
   function hostMsg(m){
@@ -88,10 +98,17 @@ const PNet = (() => {
     if (m.t === "mv" || m.t === "mvb"){ PG.onMv && PG.onMv(m); return; }
     if (/^a(m|mb|s|h|hp|fl|br|cu|cg|em|ch|cr)$/.test(m.t)){ PG.onArena && PG.onArena(m); return; }
     if (m.t === "rtc"){ PVoice.onMsg(m); return; }
+    /* another phone runs this lobby (it took over while this one was in the background): this phone joins it as a player */
+    if (m.t === "v"){ if (m.host !== me && Array.isArray(m.players) && (m.seq > P.seq || (m.seq === P.seq && m.host < me))) demote(m); return; }
+    if (m.t === "lob"){ lobIn(m.id, m); return; }
     if (m.t === "hi"){ const n = String(m.name || "").replace(/\s+/g, " ").trim().slice(0, 16) || T("Player", "Spieler");
-      const r = P.roster.find(x => x.id === m.id), uid = typeof m.uid === "string" && /^[0-9a-f-]{36}$/.test(m.uid) ? m.uid : null;
-      const av = m.av && typeof m.av === "object" && JSON.stringify(m.av).length < 1500 ? m.av : null;
-      if (r){ r.name = uniq(n, m.id); r.uid = uid; r.av = av; r.gone = 0; if (P.on) P.on.add(m.id); } else { if (P.roster.length >= 24) return; P.roster.push({id: m.id, name: uniq(n, m.id), uid, av}); if (P.on) P.on.add(m.id); Sound.blub ? Sound.blub() : Sound.tap(); PG.vib(20); }
+      let r = P.roster.find(x => x.id === m.id); const uid = typeof m.uid === "string" && /^[0-9a-f-]{36}$/.test(m.uid) ? m.uid : null;
+      const av = m.av && typeof m.av === "object" && JSON.stringify(m.av).length < 1500 ? m.av : null, cap = Array.isArray(m.cap) ? m.cap.filter(x => typeof x === "string").slice(0, 8) : [];
+      /* the same person again with a new phone id (the app was closed and opened again): the old, greyed-out place in the lobby is
+         theirs, not a second one (Nathan had to remove a ghost of Pupsi by hand) */
+      if (!r && uid){ const old = P.roster.find(x => x.uid === uid && x.id !== m.id && x.id !== me && !P.on.has(x.id) && !(P.G && P.G.ids.includes(x.id)));
+        if (old){ P.roster = P.roster.filter(x => x !== old); const L = P.lob; if (L){ if (L.d[old.id] && !L.d[m.id]) L.d[m.id] = L.d[old.id]; delete L.d[old.id]; delete L.rdy[old.id]; delete L.v[old.id]; } } }
+      if (r){ r.name = uniq(n, m.id); r.uid = uid; r.av = av; r.cap = cap; r.gone = 0; r.seen = Date.now(); if (P.on) P.on.add(m.id); } else { if (P.roster.length >= 24) return; P.roster.push({id: m.id, name: uniq(n, m.id), uid, av, cap, seen: Date.now()}); if (P.on) P.on.add(m.id); Sound.blub ? Sound.blub() : Sound.tap(); PG.vib(20); }
       push(true); }
     else if (m.t === "act" && P.G){ const e = eng(); if (!e) return; try { e.act(P.G, m.id, m.a || {}, api()); } catch(err) { console.error(err); } push(); }
     else if (m.t === "bye"){ const inG = P.G && P.G.ids.includes(m.id); if (inG){ const e = eng(); if (e && e.gone) try { e.gone(P.G, m.id, api()); } catch(err) {} const r = P.roster.find(x => x.id === m.id); if (r) r.gone = 1; } P.roster = P.roster.filter(x => x.id !== m.id || inG); if (P.on) P.on.delete(m.id); push(true); }
@@ -99,17 +116,50 @@ const PNet = (() => {
   const uniq = (n, id) => { let k = n, i = 2; while (P.roster.some(x => x.id !== id && x.name.toLowerCase() === k.toLowerCase())) k = n + " " + i++; return k; };
   /* what the engines get to work with */
   function api(){
-    return {T, me, now: () => Date.now(), av: id => { const r = P.roster.find(x => x.id === id); return r && r.av; }, name: id => nameOf(id), push: () => push(), online: id => P.on.has(id), roster: () => P.roster.slice()};
+    return {T, me, now: () => Date.now(), av: id => { const r = P.roster.find(x => x.id === id); return r && r.av; }, name: id => nameOf(id), push: () => push(), online: id => P.on.has(id), roster: () => P.roster.slice(),
+      /* what each player set in the lobby (e.g. their music wish) */
+      lob: id => (P.lob && P.lob.d[id]) || null};
   }
+  /* ---------- the lobby: every player says "ready" and can set things of their own (a music wish, a playlist).
+     The phones send it to the host ({t: "lob"}); the host keeps it and shows everyone who is ready. Each phone keeps what it sent
+     (P.myLob) and sends it again when the host doesn't show it (a new host after a takeover, a lost message) ---------- */
+  function lobIn(id, m){
+    if (!P || !P.isHost || !P.roster.some(r => r.id === id)) return; const L = P.lob = P.lob || {rdy: {}, d: {}, v: {}};
+    if (typeof m.rdy === "boolean" && !P.G){ if (m.rdy) L.rdy[id] = 1; else delete L.rdy[id]; }
+    if (m.d && typeof m.d === "object" && !Array.isArray(m.d)){ let j = ""; try { j = JSON.stringify(m.d); } catch(e) {}
+      if (j && j.length < 40000){ L.d[id] = Object.assign({}, L.d[id] || {}, m.d); if (m.v != null) L.v[id] = +m.v || 0; } }
+    push();
+  }
+  function lobSet(x){ if (!P || P.solo) return; const L = P.myLob = P.myLob || {rdy: false, d: {}, v: 0}, out = {};
+    if ("rdy" in x){ L.rdy = !!x.rdy; out.rdy = L.rdy; }
+    if (x.d){ Object.assign(L.d, x.d); L.v++; out.d = x.d; out.v = L.v; }
+    P.lobT = Date.now();
+    if (P.isHost) lobIn(me, out); else P.conn.send(Object.assign({t: "lob", code: P.code, id: me}, out)); }
+  /* the host lost what this phone set: send it again (at most every 3 s) */
+  function lobHeal(m){ const L = P.myLob, mine = m.lobby && m.players.find(p => p.id === me); if (!L || !mine || Date.now() - (P.lobT || 0) < 3000) return;
+    const out = {}; if (!!mine.rdy !== !!L.rdy) out.rdy = !!L.rdy; if (L.v && (mine.lv || 0) !== L.v){ out.d = L.d; out.v = L.v; }
+    if (Object.keys(out).length){ P.lobT = Date.now(); P.conn.send(Object.assign({t: "lob", code: P.code, id: me}, out)); } }
+  /* someone the lobby hasn't seen for a while: their place goes when the round ends */
+  const seen = () => { const t = Date.now(); P.roster.forEach(r => { if (P.on.has(r.id)) r.seen = t; }); };
+  const keep = r => !r.gone && (r.id === me || P.on.has(r.id) || Date.now() - (r.seen || 0) < 90000);
   let pushT = null;
   function push(now){
     if (!P || !P.isHost) return;
     if (!now){ if (pushT) return; pushT = setTimeout(() => { pushT = null; push(true); }, 60); return; }
-    if (P.G && P.G.s && P.G.s.toLobby){ P.G = null; P.roster = P.roster.filter(r => !r.gone && (r.id === me || P.on.has(r.id))); }
-    const e = eng(), views = {};
+    /* the game is over: back to the lobby, with the result of the game for everyone's screen */
+    if (P.G && P.G.s && P.G.s.toLobby){ P.res = P.G.s.res || null; P.G = null; P.roster = P.roster.filter(keep); }
+    const e = eng(), views = {}, L = P.lob || {rdy: {}, d: {}, v: {}};
     if (P.G && e){ P.roster.forEach(r => { let v; try { v = P.G.ids.includes(r.id) ? e.view(P.G, r.id, api()) : spect(); } catch(err) { console.error(err); v = {say: "…"}; } views[r.id] = v; }); }
-    const msg = {t: "v", code: P.code, seq: ++P.seq, host: me, game: P.game, opts: P.opts, lobby: !P.G, players: P.roster.map(r => ({id: r.id, name: r.name, on: P.on.has(r.id), uid: r.uid || null, av: r.av || null})), views};
+    const pub = d => { try { return d && e && e.lobPub ? e.lobPub(d) : null; } catch(err) { return null; } };
+    const msg = {t: "v", code: P.code, seq: ++P.seq, host: me, game: P.game, opts: P.opts, lobby: !P.G, players: P.roster.map(r => ({id: r.id, name: r.name, on: P.on.has(r.id), uid: r.uid || null, av: r.av || null,
+      rdy: !!L.rdy[r.id], lv: L.v[r.id] || 0, lw: pub(L.d[r.id]), cap: r.cap || []})), views};
+    if (!P.G && P.res) msg.res = P.res;
     P.conn && P.conn.send(msg); P.sent = Date.now(); P.msg = msg; save(); redraw();
+  }
+  /* another phone runs the lobby now (it took over while this one was away): go on there as a player */
+  function demote(m){
+    const r = P.roster.find(x => x.id === me); P.isHost = false; P.G = null; P.name = P.name || (r && r.name) || myName(); P.msg = m; P.last = Date.now(); P.gotMe = m.players.some(p => p.id === me); P.game = m.game;
+    try { sessionStorage.removeItem("chessnat-party-host"); } catch(e) {} beat(); hello(); redraw(); toast(T("Someone else runs the lobby now.", "Jemand anderes leitet jetzt die Lobby."), 2500);
   }
   const spect = () => ({k: "spect", emo: "👀", say: T("A round is running. You're in from the next round.", "Gerade läuft eine Runde. Ab der nächsten bist du dabei.")});
 
@@ -120,7 +170,7 @@ const PNet = (() => {
     PG.st.myName = name; PG.persist(); start(); return P;
   }
   const myAv = () => { try { const a = typeof myAvatar === "function" ? myAvatar() : null; const j = a ? JSON.stringify(a) : ""; return j && j.length < 1500 ? JSON.parse(j) : null; } catch(e) { return null; } };
-  const hello = () => { if (P && !P.isHost) P.conn.send({t: "hi", code: P.code, id: me, name: P.name, av: myAv(), uid: (typeof Social !== "undefined" && Social.me) || null}); };
+  const hello = () => { if (P && !P.isHost) P.conn.send({t: "hi", code: P.code, id: me, name: P.name, av: myAv(), uid: (typeof Social !== "undefined" && Social.me) || null, cap: CAP}); };
   function clientMsg(m){
     if (!m || m.code !== P.code) return;
     if (m.t === "mv" || m.t === "mvb"){ PG.onMv && PG.onMv(m); return; }
@@ -128,7 +178,12 @@ const PNet = (() => {
     if (m.t === "rtc"){ PVoice.onMsg(m); return; }
     if (m.t === "host"){ if (m.to === me && m.snap) takeOver(m.snap, m.id); return; }
     if (m.t === "v"){ if (P.isHost) return; if (P.msg && m.seq < P.msg.seq && m.host === P.msg.host && P.msg.seq - m.seq < 50) return;
-      P.msg = m; P.last = Date.now(); P.gotMe = m.players.some(p => p.id === me); P.game = m.game; redraw(); }
+      /* an old host that comes back from the background still sends for a moment: the one that took over (newer, still here) counts */
+      if (P.msg && m.host !== P.msg.host && P.on.has(P.msg.host) && m.seq < P.msg.seq) return;
+      P.msg = m; P.last = Date.now(); P.gotMe = m.players.some(p => p.id === me); P.game = m.game;
+      /* a round started: "ready" is used up, after the round everyone says it again */
+      if (!m.lobby && P.myLob) P.myLob.rdy = false; else lobHeal(m);
+      redraw(); }
     else if (m.t === "kick" && m.id === me){ leave(true); toast(T("The host removed you from the lobby.", "Der Gastgeber hat dich aus der Lobby entfernt."), 3500); if (App.route === "lobby") App.go("games"); }
     else if (m.t === "end" && (!P.msg || m.id === P.msg.host || !m.id)){ leave(true); toast(T("The host closed the lobby.", "Der Gastgeber hat die Lobby geschlossen."), 3500); if (App.route === "lobby") App.go("games"); }
   }
@@ -157,11 +212,17 @@ const PNet = (() => {
     const extra = e.extra ? e.extra(Object.assign({}, defaults(P.game), P.opts), !!P.solo) : 0;
     const min = e.minFor ? e.minFor(P.opts) : e.min; if (ids.length + extra < min) return toast(T(`${min} players needed (bots count).`, `Mindestens ${min} Spieler nötig (Bots zählen mit).`));
     if (e.max && ids.length > e.max) return toast(T(`At most ${e.max} players.`, `Höchstens ${e.max} Spieler.`));
+    /* a game with a ready button starts only when everyone in the lobby has said "ready" (the host starts it) */
+    const wait = notReady(); if (wait.length) return toast(T(`Waiting for ${wait.map(r => r.name).join(", ")}`, `Warte auf ${wait.map(r => r.name).join(", ")}`));
     P.G = {ids, host: me, solo: !!P.solo, opts: Object.assign({}, defaults(P.game), P.opts), s: {}, sk: 0};
     try { e.start(P.G, api()); } catch(err) { console.error(err); P.G = null; return toast("Error: " + err.message); }
+    if (P.lob) P.lob.rdy = {}; P.res = null;
     PG.awake(true); push();
   }
-  function toLobby(){ if (!P || !P.isHost) return; P.G = null; P.roster = P.roster.filter(r => !r.gone && (r.id === me || P.on.has(r.id))); push(); }
+  /* who still has to tap "ready": everyone here except the host (phones with an older app can't, the host doesn't wait for them) */
+  function notReady(){ const e = eng(); if (!P || P.solo || !e || !e.ready) return [];
+    return P.roster.filter(r => r.id !== me && !r.gone && P.on.has(r.id) && (r.cap || []).includes("rdy") && !(P.lob && P.lob.rdy[r.id])); }
+  function toLobby(){ if (!P || !P.isHost) return; P.G = null; P.roster = P.roster.filter(keep); push(); }
   function kick(id){ if (!P || !P.isHost || id === me) return; P.roster = P.roster.filter(r => r.id !== id); P.conn.send({t: "kick", code: P.code, id}); push(); }
 
   /* the one place that draws: the lobby screen, if it's open; otherwise the little "back to the game" pill */
@@ -179,7 +240,7 @@ const PNet = (() => {
   const fromHash = h => { const m = /^#?p-([a-z0-9]{4,12})$/i.exec(h || ""); return m ? m[1].toLowerCase() : null; };
   const refresh = () => { if (!P) return; if (P.isHost){ const r = P.roster.find(x => x.id === me); if (r){ r.av = myAv(); r.name = myName() || r.name; } push(); } else hello(); };
   const raw = m => { if (P && P.conn) P.conn.send(Object.assign({code: P.code, id: me}, m)); };
-  return {refresh, practice, raw, me, ok, link, newCode, host, resume, join, act, leave, setGame, setOpt, begin, toLobby, kick, fromHash, get P(){ return P; }, nameOf: id => P ? nameOf(id) : "", myName, defaults};
+  return {refresh, practice, raw, me, ok, link, newCode, host, resume, join, act, leave, setGame, setOpt, begin, toLobby, kick, fromHash, get P(){ return P; }, nameOf: id => P ? nameOf(id) : "", myName, defaults, lobSet, notReady};
 })();
 PG.online = {};
 
@@ -430,6 +491,10 @@ Views.lobby = {
       const lv = {custom: "np", k: "lobby", phase: "lobby", round: 0, alive: true, imp: false, mates: [], tasks: [], fake: [], prog: 0, bodies: [], kill: 0, emer: 0, intro: 0, sab: null, sabCd: 0, meet: null, eject: null, deadList: [], bots: (() => { const f = +(m.opts || {}).fill || 0; try { return f && typeof BOTS !== "undefined" ? BOTS.slice(0, f).map((b, i) => ({id: "lb-" + i, name: b.name, av: botCfg(b)})) : []; } catch(e) { return []; } })(), doors: {}, host: P.isHost, lob: {code: P.code, fill: +(m.opts || {}).fill || 0, n: m.players.filter(p => p.on).length, min: PG.online.natposter && PG.online.natposter.minFor ? PG.online.natposter.minFor(m.opts) : 4, arena: (m.opts || {}).mode === "arena", coop: (m.opts || {}).mode === "arena" && (m.opts || {}).team === "coop"}};
       PG.custom.np.draw(body, lv, m, a => { if (a.a === "start") PNet.begin(); else if (a.a === "settings"){ this.npSet = true; PG.custom.np.stop(); this.draw(); } else if (a.a === "invite") this.inviteSheet(m); else if (a.a === "look") App.go("me"); });
       return; }
+    /* a game with a lobby of its own (Song raten: one screen, ready buttons, settings in sheets) */
+    const eL = PG.online[m.game];
+    if (m.lobby && !P.solo && eL && eL.lobbyView && !this.allGames){ if (PG.custom) Object.values(PG.custom).forEach(c => c.stop && c.stop()); document.documentElement.classList.remove("pg-night"); body._json = null; body._lk = null;
+      return eL.lobbyView(body, m, {isHost: P.isHost, invite: () => this.inviteSheet(m), otherGame: () => { this.allGames = true; body._lk = null; this.draw(); }}); }
     if (m.lobby){ if (PG.custom) Object.values(PG.custom).forEach(c => c.stop && c.stop()); return this.lobby(body, m); }
     body._lk = null;
     const v = m.views[PNet.me];
@@ -462,12 +527,20 @@ Views.lobby = {
     $$("[data-ok]", body).forEach(b => b.onclick = () => { const o = e.opts.find(x => x.k === b.dataset.ok), v = (typeof o.c === "function" ? o.c() : o.c).find(c => String(c[0]) === b.dataset.ov)[0]; PNet.setOpt(o.k, v); });
     $("#lgo", body).onclick = () => PNet.begin();
   },
+  /* inviting, all in one card: friends first (one tap, they get a notification and land right in the lobby), then the link to
+     share (WhatsApp …) and the QR code with the code for whoever sits next to you */
   inviteSheet(m){
-    const {T} = PG, P = PNet.P; const sh = detailSheet(`<div style="text-align:center"><div class="pg-qr" id="iqr" style="margin:0 auto"></div><div class="pg-name" style="letter-spacing:.14em;font-size:34px;margin-top:8px">${esc(P.code.toUpperCase())}</div>
-      <button class="btn go" id="ish" style="margin:8px 0">${icon("send", 16)} ${T("Share link", "Link teilen")}</button></div><div id="ifl" class="list"></div>`);
+    const {T} = PG, P = PNet.P; if (!P) return; const g = PG.games.find(x => x.id === m.game), gn = g ? T(g.name[0], g.name[1]) : "Chess.nat", fr = typeof Social !== "undefined" && Social.me;
+    const sh = detailSheet(`<div class="pg-ish"><div style="font:900 21px var(--display)">${T("Invite", "Einladen")}</div>
+      ${fr ? `<div class="pg-who" style="text-align:left;margin-top:10px">${T("Friends", "Freunde")}</div><div id="ifl" class="list pg-ifl"></div>` : ""}
+      <div class="pg-ishr"><div class="pg-qr" id="iqr"></div><div class="pg-ishc"><div class="pg-who" style="text-align:left">${T("Code", "Code")}</div><div class="pg-name" style="letter-spacing:.14em;font-size:32px;line-height:1.1">${esc(P.code.toUpperCase())}</div>
+        <button class="btn go" id="ish" style="margin-top:8px;width:100%">${icon("send", 16)} ${T("Share link", "Link teilen")}</button></div></div></div>`);
     PG.qr(PNet.link(P.code)).then(svg => { const q = sh.el.querySelector("#iqr"); if (q) q.innerHTML = svg; });
-    sh.el.querySelector("#ish").onclick = async () => { const url = PNet.link(P.code); try { if (navigator.share){ await navigator.share({title: "Natposter", url}); return; } } catch(e) { if (e && e.name === "AbortError") return; } try { await navigator.clipboard.writeText(url); toast(T("Link copied", "Link kopiert")); } catch(e) {} };
+    sh.el.querySelector("#ish").onclick = async () => { const url = PNet.link(P.code), txt = T(`Join my ${gn} lobby on Chess.nat: `, `Komm in meine ${gn}-Lobby auf Chess.nat: `);
+      try { if (navigator.share){ await navigator.share({title: "Chess.nat", text: txt, url}); return; } } catch(e) { if (e && e.name === "AbortError") return; }
+      try { await navigator.clipboard.writeText(url); toast(T("Link copied", "Link kopiert")); } catch(e) { prompt("Link", url); } };
     const fl = sh.el.querySelector("#ifl"); if (fl) PG.friendList(fl, P.code, m.game, m.players.map(p => p.uid).filter(Boolean));
+    return sh;
   },
   lobby(body, m){
     const {T, h} = PG, P = PNet.P, isH = P.isHost, e = PG.online[m.game], g = PG.games.find(x => x.id === m.game);
@@ -535,7 +608,10 @@ PG.inviteSoon = (to, game) => { let n = 0; const go = async () => { const P = PN
     catch(e) { delete pgInvited[code + to]; toast(PG.T("Couldn't invite: ", "Einladen ging nicht: ") + (e.message || e), 3500); } }; go(); };
 PG.friendList = (box, code, game, inLobby) => {
   const {T, h} = PG; if (typeof Social === "undefined" || !Social.me) return;
-  const me = Social.me, ids = Social.data.friends.filter(r => r.status === "accepted").map(r => r.a === me ? r.b : r.a).filter(id => !inLobby.includes(id));
+  /* right after the app opened the friends may not be loaded yet: load them first instead of saying there are none */
+  if (!Social.data.friends.length && !box._ld && Social.load){ box._ld = 1; box.innerHTML = `<p class="muted" style="margin:4px 0">${T("Loading your friends …", "Deine Freunde laden …")}</p>`;
+    Promise.resolve(Social.load(true)).catch(() => {}).then(() => { if (box.isConnected) PG.friendList(box, code, game, inLobby); }); return; }
+  const me = Social.me, ids =Social.data.friends.filter(r => r.status === "accepted").map(r => r.a === me ? r.b : r.a).filter(id => !inLobby.includes(id));
   if (typeof friendRank === "function") ids.splice(0, ids.length, ...friendRank(ids)); else ids.sort((a, b) => (Social.isOnline(Social.P(b)) ? 1 : 0) - (Social.isOnline(Social.P(a)) ? 1 : 0));
   /* an invite can go out again after a few seconds (Nathan: someone was thrown out or closed it by mistake) */
   const draw = () => { if (!box.isConnected) return; clearTimeout(box._re);
@@ -560,6 +636,8 @@ PG.friendList = (box, code, game, inLobby) => {
   Object.assign(TAB_OF, {lobby: "games"});
   const css = `.pg-lbar{gap:6px;align-items:center;margin-bottom:6px;flex-wrap:nowrap}.pg-lbar .btn{white-space:nowrap;padding-left:10px;padding-right:10px}.pg-lbar #lvx{padding:0 9px}
 .pg-inv{display:flex;gap:14px;align-items:center}
+.pg-ifl{margin-top:4px;max-height:38vh;overflow-y:auto}.pg-ifl .li{padding:7px 0}
+.pg-ishr{display:flex;gap:14px;align-items:center;margin-top:12px;padding-top:12px;border-top:1px solid var(--line)}.pg-ishr .pg-qr{width:116px;height:116px}.pg-ishc{flex:1;min-width:0}
 .pg-qr{width:132px;height:132px;flex:0 0 auto;background:#fff;border-radius:10px;padding:6px}
 .pg-qr svg{width:100%;height:100%;display:block}
 .pg-btns{display:flex;flex-direction:column;gap:8px;width:100%;max-width:400px;align-items:stretch}
