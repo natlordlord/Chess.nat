@@ -39,7 +39,8 @@ You get the position and the engine's best lines (for you only, never repeat the
 
 const SUM_SYSTEM = lang => VOICE(lang) + `
 
-Your job now: the game just ended. In 2 to 3 short sentences say what decided it, concretely: which moment (move number), what was missed or what went right, using only the key moments and numbers you get. If the player won, say what they did well first; if they lost, be kind and specific. Then one tip to work on next game.
+Your job now: the game just ended. In 2 to 3 short sentences say what decided it, concretely: which moment (move number), what was missed or what went right, using only the key moments and numbers you get.
+Every key moment comes with notes: "on the board" is what really happened in the game, "their best answer would have been" is what the engine says the move allowed (it may not have happened), "better was" is the engine's move. Only say a piece was lost, taken, hung or trapped if a note shows that piece being taken; name pieces and squares exactly as the notes do. If a mistake only made the position worse without losing material, say that (e.g. "your king got weaker", "they got a strong attack") instead of inventing a loss. If the player won, say what they did well first; if they lost, be kind and specific. Then one tip to work on next game.
 - headline: max 8 words (e.g. "Won by a mate attack on the open king").
 - text: 2-3 short sentences. Move numbers are fine ("on move 8"); for moves, say what happened in words, you may name the move in brackets once at most.
 - tip: one sentence, max 18 words.`;
@@ -148,13 +149,16 @@ ${L.map(x => lineText(x, me)).join("\n") || "- none"}`;
       return res.status(200).json({goal: clip(out.goal, 100), why: clip(out.why, 500), look: clip(out.look, 160), danger: clip(out.danger, 240)});
     }
     if (b.mode === "summary"){
-      const M = (Array.isArray(b.moments) ? b.moments : []).slice(0, 16).map(m => `- move ${Number(m.no) || 0}, ${m.who === "you" ? "you" : "they"} played ${clip(m.played, 10)} (${clip(m.cls, 12)})${m.best && m.best !== m.played ? `, better was ${clip(m.best, 10)}` : ""}; engine before ${evalWords(m.before, "w")}, after ${evalWords(m.after, "w")}`).join("\n");
+      const nl = (a, n) => (Array.isArray(a) ? a : []).slice(0, n).map(x => clip(x, 160)).join(" | ");
+      const M = (Array.isArray(b.moments) ? b.moments : []).slice(0, 12).map(m => `- move ${Number(m.no) || 0}, ${m.who === "you" ? "you" : "they"} played ${clip(m.played, 10)} (${clip(m.cls, 12)})${m.best && m.best !== m.played ? `, better was ${clip(m.best, 10)}` : ""}; engine before ${evalWords(m.before, "w")}, after ${evalWords(m.after, "w")}`
+        + (nl(m.game, 3) ? `\n   on the board: ${nl(m.game, 3)}` : "") + (nl(m.punish, 3) ? `\n   their best answer would have been: ${nl(m.punish, 3)}` : "") + (nl(m.better, 1) ? `\n   better was: ${nl(m.better, 1)}` : "")).join("\n");
+      const E = b.end && typeof b.end === "object" ? b.end : null, em = E && isFinite(Number(E.material)) ? Number(E.material) : null;
       const n = x => (x == null || !isFinite(Number(x))) ? "?" : Number(x).toFixed(1);
       const msg = `The player was ${side(me)}. Result: ${clip(b.result, 20)}${b.why ? " (" + clip(b.why, 40) + ")" : ""} against ${clip(b.opp, 40) || "the opponent"}, after ${Number(b.moves) || 0} half-moves.
 Accuracy: you ${n(b.acc && b.acc.you)}, them ${n(b.acc && b.acc.them)}. Estimated game rating: you ${(b.rating && b.rating.you) || "?"}, them ${(b.rating && b.rating.them) || "?"}.
 ${b.turn ? `The evaluation first became decisive on move ${Number(b.turn.no) || 0} (${evalWords(b.turn.ev, "w")}).` : "The game stayed close the whole time."}
 Key moments (evaluations are from the player's side):
-${M || "- none"}`;
+${M || "- none"}${E ? `\nAt the end: material ${em == null ? "?" : (em > 0 ? "+" : "") + em} for you (pawn 1, knight/bishop 3, rook 5, queen 9)${nl(E.last, 2) ? "; the last moves: " + nl(E.last, 2) : ""}` : ""}`;
       const out = await ask(req, {system: SUM_SYSTEM(lang), schema: SUM_SCHEMA, name: "coach_summary", user: msg});
       return res.status(200).json({headline: clip(out.headline, 100), text: clip(out.text, 600), tip: clip(out.tip, 200)});
     }
