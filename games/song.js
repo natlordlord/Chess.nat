@@ -691,7 +691,7 @@
           own: s.kind === "whose" ? api.name(s.cur.own) : "", tl: s.kind === "time" ? (s.tl || {})[id] || [] : null, nw: s.n, card: s.kind === "bingo" ? (s.card || {})[id] || [] : null, bwin: (s.bwin || []).map(x => api.name(x)), goal: GOAL,
           rdy: {n: H2.filter(x => s.rdy[x]).length, all: H2.length, mine: !!s.rdy[id], wait: wait.filter(x => x !== id).map(x => api.name(x))},
           rows: Gm.ids.map(x => { const a = s.ans[x] || {}; return {n: api.name(x), me: x === id, a: a.raw || "", ok: s.ans[x] && !a.own ? a.ok : null, own: !!a.own, g: s.gain[x] || 0, p: s.pts[x] || 0, top: s.first === x || s.win === x, sec: up && s.ans[x] && a.ok.some(Boolean) ? STAGES[a.stage || 0] : null,
-            ms: s.ans[x] && !a.sk && !a.own && a.ms != null ? a.ms : null, sb: a.sb || 0, pc: s.fx && s.fx.id === x ? s.fx.pc : 0, c: s.tl && s.tl[x] ? s.tl[x].length : null}; }).sort((a, b) => b.p - a.p || b.g - a.g || (a.ms == null) - (b.ms == null) || (a.ms || 0) - (b.ms || 0)), tot}); }
+            ms: s.ans[x] && !a.sk && !a.own && a.ms != null ? a.ms : null, sb: a.sb || 0, pc: s.fx && s.fx.id === x ? s.fx.pc : 0, c: s.tl && s.tl[x] ? s.tl[x].length : null}; }).sort((a, b) => b.g - a.g || (a.ms == null) - (b.ms == null) || (a.ms || 0) - (b.ms || 0) || b.p - a.p).map((r, i, L) => Object.assign(r, {w: r.g > 0 && r.g === L[0].g})), tot}); }
     };
 
     /* ---- what each phone shows (built here from plain text and Apple's picture links only) ---- */
@@ -702,10 +702,13 @@
     /* the standings, small, on top of every song: who leads right now */
     const stand = v => !v.tot || v.tot.length < 2 ? "" : `<div class="sg-sc">${v.tot.map((r, i) => { const lead = i === 0 && r.p > 0 && r.p > v.tot[1].p;
       return `<span class="${r.me ? "me" : ""} ${lead ? "lead" : ""}">${lead ? "👑 " : ""}${md(r.n)} <b>${r.c != null ? r.c + " 🃏" : r.p}</b></span>`; }).join("")}</div>`;
-    /* after the answer: one list for everyone, best first — the answer, how fast, what it brought (+), and the total */
-    const board = (v, mk) => `<div class="sg-bd">${v.rows.map((r, i) => `<div class="sg-br ${r.me ? "me" : ""}"><span class="sg-bp">${i + 1}</span><span class="sg-bk">${r.own ? "🎧" : mk(r.ok)}</span>
+    /* after the answer: who took this song comes first, big and green (Nat: the round's winner in focus, not the ranking –
+       the standings are on top of every song anyway). Then one list, sorted by what this song brought; the total only small */
+    const winHead = v => { const W = v.rows.filter(r => r.w); if (!W.length) return `<div class="sg-win none">${T("Nobody scored this time", "Diesmal hat keiner gepunktet")}</div>`;
+      return `<div class="sg-win">🏆 <b>${md(W.map(r => r.n + (r.me ? " (" + T("you", "du") + ")" : "")).join(", "))}</b><span>${W.length > 1 ? T("take the song", "holen den Song") : T("takes the song", "holt den Song")}</span><em>+${W[0].g}</em></div>`; };
+    const board = (v, mk) => winHead(v) + `<div class="sg-bd">${v.rows.map((r, i) => `<div class="sg-br ${r.me ? "me" : ""} ${r.w ? "win" : ""}"><span class="sg-bp">${r.w ? "🏆" : i + 1}</span><span class="sg-bk">${r.own ? "🎧" : mk(r.ok)}</span>
       <div class="sg-bn"><b>${md(r.n)}${r.me ? " (" + T("you", "du") + ")" : ""}${r.top ? " ⚡" : ""}</b><small>${r.own ? T("their song", "sein Song") : md(r.a || "–")}${r.ms != null ? ` · <span class="${r.ok && r.ok.every(Boolean) ? "ok" : ""}">${secs(r.ms)}</span>` : ""}${r.sec ? ` · ${T("after", "nach")} ${r.sec} s` : ""}${r.sb ? ` <em>+${r.sb} ⚡</em>` : ""}</small>${r.pc ? `<i class="sg-fx">⚡ ${T(`${r.pc} % faster than the others`, `${r.pc} % schneller als die anderen`)}</i>` : ""}</div>
-      <span class="sg-bg ${r.g > 0 ? "up" : r.g < 0 ? "dn" : ""}">${r.g > 0 ? "+" + r.g : r.g < 0 ? r.g : "±0"}</span><b class="sg-bt">${r.c != null ? r.c + " 🃏" : r.p}</b></div>`).join("")}</div>`;
+      <span class="sg-bg ${r.g > 0 ? "up" : r.g < 0 ? "dn" : ""}">${r.g > 0 ? "+" + r.g : r.g < 0 ? r.g : "±0"}</span><small class="sg-bs">${r.c != null ? r.c + " 🃏" : T("total", "ges.") + " " + r.p}</small></div>`).join("")}</div>`;
     const myCard = my => { const L = my.ms || [], avg = L.length ? L.reduce((p, q) => p + q, 0) / L.length : 0;
       return `<div class="unit sg-my" style="width:100%;margin:0"><div><b>${my.right}/${my.heard}</b><small>${T("right", "richtig")}</small></div><div><b>${L.length ? secs(Math.min(...L)) : "–"}</b><small>${T("fastest", "schnellster Treffer")}</small></div><div><b>${L.length ? secs(avg) : "–"}</b><small>${T("on average", "im Schnitt")}</small></div></div>`; };
     const tlHTML = (L, slots, nw) => `<div class="sg-tl">${L.map((x, i) => (slots ? `<button class="sg-slot" data-sl="${i}">＋ ${i === 0 ? T(`before ${x.y}`, `vor ${x.y}`) : T(`between ${L[i - 1].y} and ${x.y}`, `zwischen ${L[i - 1].y} und ${x.y}`)}</button>` : "")
@@ -1005,6 +1008,11 @@
 .sg-bn small{font:700 12.5px var(--body);color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.sg-bn small .ok{color:var(--go-hi)}.sg-bn em{font-style:normal;color:#FFC93C}.sg-bn .sg-fx{font-style:normal;margin-top:1px}
 .sg-bg{flex:none;font:900 15px var(--display);color:var(--muted);min-width:32px;text-align:right}.sg-bg.up{color:var(--go-hi)}.sg-bg.dn{color:var(--bad,#E2523E)}
 .sg-bt{flex:none;font:900 20px var(--display);min-width:38px;text-align:right}
+.sg-win{display:flex;align-items:center;gap:8px;width:100%;padding:10px 14px;border-radius:16px;background:color-mix(in srgb,var(--go) 26%,var(--panel));box-shadow:inset 0 0 0 2px var(--go);font:800 15px var(--body);text-align:left}
+.sg-win b{font:900 19px var(--display);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}.sg-win span{flex:1;color:var(--fg);opacity:.85;white-space:nowrap}.sg-win em{flex:none;font:900 26px var(--display);font-style:normal;color:var(--go-hi)}
+.sg-win.none{background:var(--panel-2);box-shadow:none;color:var(--muted);justify-content:center}
+.sg-br.win{background:color-mix(in srgb,var(--go) 22%,transparent)}.sg-br.win .sg-bg{color:var(--go-hi)}
+.sg-rv .sg-bg{font-size:22px;min-width:44px}.sg-bs{flex:none;font:700 12px var(--body);color:var(--muted);min-width:42px;text-align:right;white-space:nowrap}
 .sgr-w{display:flex;align-items:center;gap:14px;margin:0 0 10px}.sgr-cup{font-size:50px;line-height:1}.sgr .sg-my{margin-top:10px!important}
 .sgr-b{display:flex;gap:8px;margin-top:10px}.sgr-b .btn{flex:1}.sgr-x{margin-top:8px}.sgr-x:empty{display:none}.sgr-songs img{border-radius:6px}.sgr-go{width:100%;margin-top:12px}`;
   const st = document.createElement("style"); st.textContent = css; document.head.appendChild(st);
