@@ -227,26 +227,11 @@ Views.games = {
       .concat(PG.games.some(g => g.id === "natposter") ? [tile(`data-g="natposter"`, "🚀", "#7B5CD6", "Natposter", T("Space station, tasks, a traitor.", "Raumstation, Aufgaben, ein Verräter."))] : [])
       .concat(PG.games.filter(g => g.id !== "natposter").sort((a, b) => ({song: 2, arena: 1}[b.id] || 0) - ({song: 2, arena: 1}[a.id] || 0)).map(g => { const a = PG.ART[g.id] || ["🎲", "#7FB24A"]; return tile(`data-g="${g.id}"`, a[0], a[1], h(T(g.name[0], g.name[1])), h(T(g.sub[0], g.sub[1]))); }));
     main.innerHTML = `<div class="page"><h1 class="h-title">${T("Games", "Spiele")}</h1>
-      <div id="pgrj" data-notr></div>
       <div class="tiles pg-all" data-notr style="margin-top:12px">${list.join("")}</div>
       <div class="pg-code" data-notr><button class="btn ghost" data-lobby>${icon("users", 18)} ${open ? T("Back to your lobby", "Zurück zur Lobby") + " · " + h(PNet.P.code.toUpperCase()) : T("Join with a code", "Mit Code beitreten")}</button></div></div>`;
     $$("[data-go]", main).forEach(b => b.onclick = () => { Sound.tap(); App.go(b.dataset.go); });
     $$("[data-g]", main).forEach(b => b.onclick = () => { Sound.tap(); App.go("party", {g: b.dataset.g}); });
     const lb = main.querySelector("[data-lobby]"); if (lb) lb.onclick = () => { Sound.tap(); App.go("lobby"); };
-    this.rejoin(main);
-  },
-  /* lobbies you can go back to: the one you just left and the party invites of the last hours */
-  async rejoin(main){
-    const {T, h} = PG, box = main.querySelector("#pgrj"); if (!box) return; const cur = typeof PNet !== "undefined" && PNet.P ? PNet.P.code : null, L = [], seen = new Set([cur]);
-    const add = (c, who, g) => { if (!c || seen.has(c)) return; seen.add(c); L.push({c, who, g}); };
-    const lf = PG.st.left; if (lf && Date.now() - lf.t < 3 * 3600e3) add(lf.c, T("Your last lobby", "Deine letzte Lobby"), null);
-    const draw = () => { if (!box.isConnected) return; box.innerHTML = L.length ? `<div class="pg-sec">${T("Back into the game", "Zurück ins Spiel")}</div><div class="list">${L.map(x => { const g = x.g && PG.games.find(q => q.id === x.g);
-      return `<div class="li"><div class="grow"><div class="t">${h(x.who)}</div><div class="s">${g ? h(T(g.name[0], g.name[1])) + " · " : ""}${h(x.c.toUpperCase())}</div></div><button class="btn sm go" data-rj="${h(x.c)}">${T("Join", "Beitreten")}</button></div>`; }).join("")}</div>` : "";
-      box.querySelectorAll("[data-rj]").forEach(b => b.onclick = () => { Sound.tap(); App.go("lobby", {join: b.dataset.rj}); }); };
-    draw();
-    try { const sb = window.ChessSite && window.ChessSite.sb, me = typeof Social !== "undefined" && Social.me; if (!sb || !me) return;
-      const {data} = await sb.from("chess_invites").select("code,tc,from_id,created_at,status").eq("to_id", me).like("tc", "p:%").neq("status", "declined").gt("created_at", new Date(Date.now() - 3 * 3600e3).toISOString()).order("created_at", {ascending: false}).limit(5);
-      (data || []).forEach(r => { const p = Social.P ? Social.P(r.from_id) : null; add(r.code, p && p.name ? T(`${p.name}'s lobby`, `Lobby von ${p.name}`) : T("Invite", "Einladung"), r.tc.slice(2)); }); draw(); } catch(e) {}
   }
 };
 
