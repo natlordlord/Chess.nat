@@ -38,10 +38,14 @@ const PNet = (() => {
   const myName = () => (PG.st.myName || (typeof S !== "undefined" && S.name && S.name !== "You" ? S.name : "") || "").slice(0, 16);
 
   /* --- host --- */
+  /* the game a new lobby starts with: the one played last (Nathan: "default in der Lobby, die man zuletzt gespielt hat") */
+  const lastGame = () => { const g = PG.st.lobbyGame; return g && (g === "chess" || PG.online[g] || PG.games.some(x => x.id === g)) ? g : "song"; };
   function host(game){
     leave(true);
-    const code = newCode();
-    P = {code, isHost: true, game: game || "imposter", opts: Object.assign({}, defaults(game || "imposter"), (PG.st.onOpts || {})[game || "imposter"] || {}), roster: [{id: me, name: myName() || T("Host", "Gastgeber"), av: myAv(), uid: (typeof Social !== "undefined" && Social.me) || null, cap: CAP}], on: new Set([me]), G: null, seq: 0, view: null, last: Date.now(), lob: {rdy: {}, d: {}, v: {}}};
+    const code = newCode(); game = game || lastGame(); PG.st.lobbyGame = game; PG.persist();
+    P = {code, isHost: true, game: game || "imposter", opts: Object.assign({}, defaults(game || "imposter"), (PG.st.onOpts || {})[game || "imposter"] || {}), roster: [{id: me, name: myName() || T("Host", "Gastgeber"), av: myAv(), uid: (typeof Social !== "undefined" && Social.me) || null, cap: CAP}], on: new Set([me]), G: null, seq: 0, view: null, last: Date.now(), lob: {rdy: {}, d: {}, v: {}, ep: 1},
+      /* private until you invite someone or someone joins: friends don't see "In the lobby" for every visit of the tab */
+      pub: false};
     start(); save(); return P;
   }
   /* practice: just you and the bots, on this phone only (works offline too) */
@@ -53,7 +57,7 @@ const PNet = (() => {
   function resume(){
     try { const r = JSON.parse(sessionStorage.getItem("chessnat-party-host") || "null"); if (!r || Date.now() - r.t > 3 * 3600e3) return false;
       /* go on counting from where the host stopped: the phones skip messages that look older than the last one they got */
-      P = Object.assign(r.P, {isHost: true, on: new Set([me]), seq: (+r.P.seq || 0) + 10, view: null}); P.lob = P.lob || {rdy: {}, d: {}, v: {}}; start(); return true; } catch(e) { return false; }
+      P = Object.assign(r.P, {isHost: true, on: new Set([me]), seq: (+r.P.seq || 0) + 10, view: null}); P.lob = P.lob || {rdy: {}, d: {}, v: {}, ep: 1}; start(); return true; } catch(e) { return false; }
   }
   const save = () => { if (!P || !P.isHost || P.solo) return; try { const {conn, on, timer, beat, ...rest} = P; sessionStorage.setItem("chessnat-party-host", JSON.stringify({t: Date.now(), P: rest})); } catch(e) {} };
   const eng = () => P && PG.online[P.game];
@@ -90,7 +94,7 @@ const PNet = (() => {
     if (!P) return; P.isHost = true; P.game = snap.game; P.opts = snap.opts || defaults(snap.game); P.roster = (snap.roster || []).map(r => r.id === old ? Object.assign({}, r, {gone: 1}) : r); if (!P.roster.some(r => r.id === me)) P.roster.unshift({id: me, name: P.name || myName() || T("Host", "Gastgeber"), av: myAv(), uid: (typeof Social !== "undefined" && Social.me) || null, cap: CAP});
     P.G = snap.G || null; P.seq = snap.seq || 0; P.on = P.on || new Set([me]); P.on.add(me); P.view = null;
     /* the lobby wishes and "ready"s were on the old host's phone: the others send theirs again by themselves (see clientMsg) */
-    P.lob = {rdy: {}, d: {}, v: {}}; if (P.myLob) lobIn(me, Object.assign({d: P.myLob.d}, P.myLob.v ? {v: P.myLob.v} : {}));
+    P.lob = {rdy: {}, d: {}, v: {}, ep: 1}; P.pub = true; if (P.myLob) lobIn(me, Object.assign({d: P.myLob.d}, P.myLob.v ? {v: P.myLob.v} : {}));
     if (P.G){ P.G.host = me; const e = eng(); if (e && e.gone) try { e.gone(P.G, old, api()); } catch(err) {} }
     beat(); save(); push(true); toast(T("You're the host now.", "Du bist jetzt Gastgeber."), 2500); }
   function hostMsg(m){
@@ -124,19 +128,21 @@ const PNet = (() => {
      The phones send it to the host ({t: "lob"}); the host keeps it and shows everyone who is ready. Each phone keeps what it sent
      (P.myLob) and sends it again when the host doesn't show it (a new host after a takeover, a lost message) ---------- */
   function lobIn(id, m){
-    if (!P || !P.isHost || !P.roster.some(r => r.id === id)) return; const L = P.lob = P.lob || {rdy: {}, d: {}, v: {}};
+    if (!P || !P.isHost || !P.roster.some(r => r.id === id)) return; const L = P.lob = P.lob || {rdy: {}, d: {}, v: {}, ep: 1};
     if (typeof m.rdy === "boolean" && !P.G){ if (m.rdy) L.rdy[id] = 1; else delete L.rdy[id]; }
     if (m.d && typeof m.d === "object" && !Array.isArray(m.d)){ let j = ""; try { j = JSON.stringify(m.d); } catch(e) {}
       if (j && j.length < 40000){ L.d[id] = Object.assign({}, L.d[id] || {}, m.d); if (m.v != null) L.v[id] = +m.v || 0; } }
     push();
   }
   function lobSet(x){ if (!P || P.solo) return; const L = P.myLob = P.myLob || {rdy: false, d: {}, v: 0}, out = {};
-    if ("rdy" in x){ L.rdy = !!x.rdy; out.rdy = L.rdy; }
+    /* "ready" counts for this round of the lobby only (a new game picked or a game played: everyone says it again) */
+    if ("rdy" in x){ L.rdy = !!x.rdy; L.ep = P.isHost ? (P.lob && P.lob.ep) || 1 : (P.msg && P.msg.rep) || 0; out.rdy = L.rdy; }
     if (x.d){ Object.assign(L.d, x.d); L.v++; out.d = x.d; out.v = L.v; }
     P.lobT = Date.now();
     if (P.isHost) lobIn(me, out); else P.conn.send(Object.assign({t: "lob", code: P.code, id: me}, out)); }
   /* the host lost what this phone set: send it again (at most every 3 s) */
   function lobHeal(m){ const L = P.myLob, mine = m.lobby && m.players.find(p => p.id === me); if (!L || !mine || Date.now() - (P.lobT || 0) < 3000) return;
+    if (L.rdy && L.ep !== m.rep) L.rdy = false;
     const out = {}; if (!!mine.rdy !== !!L.rdy) out.rdy = !!L.rdy; if (L.v && (mine.lv || 0) !== L.v){ out.d = L.d; out.v = L.v; }
     if (Object.keys(out).length){ P.lobT = Date.now(); P.conn.send(Object.assign({t: "lob", code: P.code, id: me}, out)); } }
   /* someone the lobby hasn't seen for a while: their place goes when the round ends */
@@ -148,11 +154,12 @@ const PNet = (() => {
     if (!now){ if (pushT) return; pushT = setTimeout(() => { pushT = null; push(true); }, 60); return; }
     /* the game is over: back to the lobby, with the result of the game for everyone's screen */
     if (P.G && P.G.s && P.G.s.toLobby){ P.res = P.G.s.res || null; P.G = null; P.roster = P.roster.filter(keep); }
-    const e = eng(), views = {}, L = P.lob || {rdy: {}, d: {}, v: {}};
+    const e = eng(), views = {}, L = P.lob || {rdy: {}, d: {}, v: {}, ep: 1};
+    if (P.roster.length > 1) P.pub = true;
     if (P.G && e){ P.roster.forEach(r => { let v; try { v = P.G.ids.includes(r.id) ? e.view(P.G, r.id, api()) : spect(); } catch(err) { console.error(err); v = {say: "…"}; } views[r.id] = v; }); }
     const pub = d => { try { return d && e && e.lobPub ? e.lobPub(d) : null; } catch(err) { return null; } };
     const msg = {t: "v", code: P.code, seq: ++P.seq, host: me, game: P.game, opts: P.opts, lobby: !P.G, players: P.roster.map(r => ({id: r.id, name: r.name, on: P.on.has(r.id), uid: r.uid || null, av: r.av || null,
-      rdy: !!L.rdy[r.id], lv: L.v[r.id] || 0, lw: pub(L.d[r.id]), cap: r.cap || []})), views};
+      rdy: !!L.rdy[r.id], lv: L.v[r.id] || 0, lw: pub(L.d[r.id]), cap: r.cap || []})), views, rep: L.ep || 1};
     if (!P.G && P.res) msg.res = P.res;
     P.conn && P.conn.send(msg); P.sent = Date.now(); P.msg = msg; save(); redraw();
   }
@@ -181,11 +188,11 @@ const PNet = (() => {
       /* an old host that comes back from the background still sends for a moment: the one that took over (newer, still here) counts */
       if (P.msg && m.host !== P.msg.host && P.on.has(P.msg.host) && m.seq < P.msg.seq) return;
       P.msg = m; P.last = Date.now(); P.gotMe = m.players.some(p => p.id === me); P.game = m.game;
-      /* a round started: "ready" is used up, after the round everyone says it again */
-      if (!m.lobby && P.myLob) P.myLob.rdy = false; else lobHeal(m);
+      /* a round started or another game was picked: "ready" is used up, everyone says it again */
+      if (P.myLob && P.myLob.rdy && P.myLob.ep !== m.rep) P.myLob.rdy = false; if (m.lobby) lobHeal(m);
       redraw(); }
-    else if (m.t === "kick" && m.id === me){ leave(true); toast(T("The host removed you from the lobby.", "Der Gastgeber hat dich aus der Lobby entfernt."), 3500); if (App.route === "lobby") App.go("games"); }
-    else if (m.t === "end" && (!P.msg || m.id === P.msg.host || !m.id)){ leave(true); toast(T("The host closed the lobby.", "Der Gastgeber hat die Lobby geschlossen."), 3500); if (App.route === "lobby") App.go("games"); }
+    else if (m.t === "kick" && m.id === me){ leave(true); toast(T("The host removed you from the lobby.", "Der Gastgeber hat dich aus der Lobby entfernt."), 3500); if (App.route === "lobby") App.go("home"); }
+    else if (m.t === "end" && (!P.msg || m.id === P.msg.host || !m.id)){ leave(true); toast(T("The host closed the lobby.", "Der Gastgeber hat die Lobby geschlossen."), 3500); if (App.route === "lobby") App.go("home"); }
   }
   function act(a){ if (!P) return; if (P.isHost){ const e = eng(); if (P.G && e){ try { e.act(P.G, me, a, api()); } catch(err) { console.error(err); } push(); } } else P.conn.send({t: "act", code: P.code, id: me, a}); }
 
@@ -203,7 +210,9 @@ const PNet = (() => {
   }
 
   /* host controls */
-  function setGame(g){ if (!P || !P.isHost) return; P.game = g; P.opts = Object.assign({}, defaults(g), (PG.st.onOpts || {})[g] || {}); push(); }
+  function setGame(g){ if (!P || !P.isHost) return; P.game = g; P.opts = Object.assign({}, defaults(g), (PG.st.onOpts || {})[g] || {}); PG.st.lobbyGame = g; PG.persist(); newRound(); push(); }
+  /* everyone taps "ready" again */
+  const newRound = () => { P.lob = P.lob || {rdy: {}, d: {}, v: {}, ep: 1}; P.lob.rdy = {}; P.lob.ep = (P.lob.ep || 1) + 1; };
   const defaults = g => { const e = PG.online[g]; const o = {}; (e && e.opts || []).forEach(x => { o[x.k] = x.d; }); return o; };
   function setOpt(k, v){ if (!P || !P.isHost) return; P.opts[k] = v; const key = P.solo ? "soloOpts" : "onOpts"; PG.st[key] = PG.st[key] || {}; PG.st[key][P.game] = Object.assign({}, P.opts); PG.persist(); push(); }
   function begin(){
@@ -216,11 +225,11 @@ const PNet = (() => {
     const wait = notReady(); if (wait.length) return toast(T(`Waiting for ${wait.map(r => r.name).join(", ")}`, `Warte auf ${wait.map(r => r.name).join(", ")}`));
     P.G = {ids, host: me, solo: !!P.solo, opts: Object.assign({}, defaults(P.game), P.opts), s: {}, sk: 0};
     try { e.start(P.G, api()); } catch(err) { console.error(err); P.G = null; return toast("Error: " + err.message); }
-    if (P.lob) P.lob.rdy = {}; P.res = null;
+    newRound(); P.res = null; P.pub = true; PG.st.lobbyGame = P.game; PG.persist();
     PG.awake(true); push();
   }
   /* who still has to tap "ready": everyone here except the host (phones with an older app can't, the host doesn't wait for them) */
-  function notReady(){ const e = eng(); if (!P || P.solo || !e || !e.ready) return [];
+  function notReady(){ const e = eng(); if (!P || P.solo || !e || e.noReady) return [];
     return P.roster.filter(r => r.id !== me && !r.gone && P.on.has(r.id) && (r.cap || []).includes("rdy") && !(P.lob && P.lob.rdy[r.id])); }
   function toLobby(){ if (!P || !P.isHost) return; P.G = null; P.roster = P.roster.filter(keep); push(); }
   function kick(id){ if (!P || !P.isHost || id === me) return; P.roster = P.roster.filter(r => r.id !== id); P.conn.send({t: "kick", code: P.code, id}); push(); }
@@ -229,10 +238,11 @@ const PNet = (() => {
   function redraw(){ pill(); if (App.route === "lobby" && Views.lobby.draw) Views.lobby.draw(); }
   function pill(){
     let el = document.querySelector(".pg-pill");
-    if (!P || App.route === "lobby"){ if (el) el.remove(); return; }
+    /* not over a game started from the lobby (live chess, a game on one phone): the "Play" tab leads back */
+    if (!P || ["lobby", "friend", "party"].includes(App.route) || (P.isHost && !P.pub && !P.G)){ if (el) el.remove(); return; }
     if (!el){ el = document.createElement("button"); el.className = "pg-pill"; el.onclick = () => App.go("lobby"); document.body.appendChild(el); }
     const g = PG.games.find(x => x.id === P.game);
-    el.innerHTML = `${icon("users", 18)}<span>${T("Back to the game", "Zurück zum Spiel")}${g ? " · " + PG.h(T(g.name[0], g.name[1])) : ""}</span>`;
+    el.innerHTML = `${icon("users", 18)}<span>${(P.isHost ? P.G : P.msg && !P.msg.lobby) ? T("Back to the game", "Zurück zum Spiel") : T("Back to the lobby", "Zurück zur Lobby")}${g ? " · " + PG.h(T(g.name[0], g.name[1])) : ""}</span>`;
   }
   window.addEventListener("chessnat:route", pill);
 
@@ -240,7 +250,9 @@ const PNet = (() => {
   const fromHash = h => { const m = /^#?p-([a-z0-9]{4,12})$/i.exec(h || ""); return m ? m[1].toLowerCase() : null; };
   const refresh = () => { if (!P) return; if (P.isHost){ const r = P.roster.find(x => x.id === me); if (r){ r.av = myAv(); r.name = myName() || r.name; } push(); } else hello(); };
   const raw = m => { if (P && P.conn) P.conn.send(Object.assign({code: P.code, id: me}, m)); };
-  return {refresh, practice, raw, me, ok, link, newCode, host, resume, join, act, leave, setGame, setOpt, begin, toLobby, kick, fromHash, get P(){ return P; }, nameOf: id => P ? nameOf(id) : "", myName, defaults, lobSet, notReady};
+  /* someone was invited or the link was shared: the lobby is visible now */
+  const publish = () => { if (P && !P.pub){ P.pub = true; save(); pill(); } };
+  return {refresh, practice, raw, me, ok, link, newCode, host, resume, join, act, leave, setGame, setOpt, begin, toLobby, kick, fromHash, get P(){ return P; }, nameOf: id => P ? nameOf(id) : "", myName, defaults, lobSet, notReady, lastGame, publish};
 })();
 PG.online = {};
 
@@ -436,33 +448,35 @@ const PView = (() => {
   return {draw, md};
 })();
 
+/* a picture for each kind of setting in the lobby's tiles */
+const OPT_E = {lv: "🌶️", mode: "🎭", cat: "🗂️", cats: "🗂️", imp: "🕵️", imps: "🕵️", time: "⏱️", secs: "⏱️", meet: "⏱️", cd: "⏳", roles: "🎭", wolves: "🐺", dead: "💀", goal: "🏁", tc: "⏱️",
+  team: "👥", role: "🎭", bots: "🤖", fill: "🤖", tasks: "🧰", spd: "🏃", vis: "👁️", voice: "🎙️", duel: "🎯", conf: "📢", rounds: "🔁"};
+/* a player's face in the lobby: their avatar, or the first letter of the name */
+const LBFACE = {};
+const lbFace = (p, n) => { const k = p.id + ":" + n + ":" + (p.av ? JSON.stringify(p.av).length : 0); if (LBFACE[k]) return LBFACE[k];
+  try { if (typeof avatarBadge === "function") return LBFACE[k] = avatarBadge(p.av || {}, n); } catch(e) {}
+  return LBFACE[k] = `<span class="sgl-ini" style="width:${n}px;height:${n}px">${PG.h(String(p.name || "?").slice(0, 1).toUpperCase())}</span>`; };
 /* ===== The lobby screen ===== */
 Views.lobby = {
   mount(main, arg){
     const {T} = PG; this.main = main;
     if (arg && arg.practice){ PNet.practice(arg.practice, arg.opts); this.draw(); return; }
-    if (!PNet.ok() && !(PNet.P && PNet.P.solo)){ main.innerHTML = `<div class="page"><div class="msg no"><div class="ic">!</div><div><h4>${T("Online games need the website", "Online-Spiele brauchen die Website")}</h4><p>${T("Open Chess.nat at chess-nat.vercel.app to play with several phones.", "Öffne Chess.nat unter chess-nat.vercel.app, um mit mehreren Handys zu spielen.")}</p></div></div></div>`; return; }
+    if (!PNet.ok() && !(PNet.P && PNet.P.solo)){ main.innerHTML = `<div class="page"><div class="msg no"><div class="ic">!</div><div><h4>${T("Online games need the website", "Online-Spiele brauchen die Website")}</h4><p>${T("Open Chess.nat at chess-nat.vercel.app to play with several phones.", "Öffne Chess.nat unter chess-nat.vercel.app, um mit mehreren Handys zu spielen.")}</p></div></div>
+      <div class="sgs-games" style="margin-top:12px">${PG.games.filter(g => g.id !== "song").map(g => `<button class="sgs-g" data-lg1="${g.id}"><span>${(PG.ART[g.id] || ["🎲"])[0]}</span><b>${PG.h(T(g.name[0], g.name[1]))}</b></button>`).join("")}</div></div>`;
+      main.querySelectorAll("[data-lg1]").forEach(b => b.onclick = () => App.go("party", {g: b.dataset.lg1})); return; }
     let code = arg && arg.join ? String(arg.join).toLowerCase() : PNet.fromHash(location.hash) || window.__pgJoin || null; window.__pgJoin = null;
     /* a lobby you just left doesn't pull you back in by itself, only a fresh tap on an invite does */
     if (code && !(arg && arg.join) && PG.st.left && PG.st.left.c === code && Date.now() - PG.st.left.t < 3 * 3600e3) code = null;
     if (arg && arg.join && PG.st.left && PG.st.left.c === code){ PG.st.left = null; PG.persist(); }
     if (arg && arg.host){ PNet.host(arg.game); if (arg.opts) Object.entries(arg.opts).forEach(([k, v]) => PNet.setOpt(k, v)); if (arg.invite) PG.inviteSoon(arg.invite, arg.game); }
     else if (code && (!PNet.P || PNet.P.code !== code)){ if (PNet.P) PNet.leave(true); const nm = PNet.myName(); if (!(arg && arg.join) || !nm) return this.ask(code); PNet.join(code, nm); }
-    else if (!PNet.P && !PNet.resume()) return this.start();
+    /* no lobby yet (Nathan): the games tab is the lobby. A new one starts with the game played last, private until you invite someone */
+    else if (!PNet.P && !PNet.resume()) PNet.host();
     this.npSet = false; PNet.refresh(); this.draw();
   },
-  unmount(){ if (PG.custom) Object.values(PG.custom).forEach(c => c.stop && c.stop()); document.documentElement.classList.remove("pg-night"); setTimeout(() => window.dispatchEvent(new Event("chessnat:route")), 0); },
-  /* no lobby yet: make one or type a code */
-  start(){
-    const {T} = PG;
-    this.main.innerHTML = `<div class="page pg" data-notr style="max-width:640px"><button class="btn ghost sm" id="lb">← ${T("Games", "Spiele")}</button>${`<h1 class="h-title" style="margin-top:6px">${T("Play together", "Zusammen spielen")}</h1>`}
-      <p class="muted">${T("Everyone on their own phone: you host, your friends join by link, QR code or code.", "Jeder auf seinem eigenen Handy: Du bist Gastgeber, deine Freunde kommen per Link, QR-Code oder Code dazu.")}</p>
-      <div class="unit"><h3>${T("Host a lobby", "Lobby erstellen")}</h3><p class="pg-sub">${T("Your phone runs the game. Keep the app open.", "Dein Handy steuert das Spiel. Lass die App dabei offen.")}</p><button class="btn go big" id="lh" style="margin-top:10px">${T("Create lobby", "Lobby erstellen")}</button></div>
-      <div class="unit"><h3>${T("Join a lobby", "Lobby beitreten")}</h3><form class="pg-add" id="lj" style="margin-top:8px"><input type="text" maxlength="12" placeholder="${T("Code, e.g. K7QXM", "Code, z. B. K7QXM")}" autocapitalize="characters" autocomplete="off" style="text-transform:uppercase;letter-spacing:.12em;font-weight:800"><button class="btn go" type="submit">${T("Join", "Beitreten")}</button></form></div></div>`;
-    $("#lb").onclick = () => App.go("games");
-    $("#lh").onclick = () => { PNet.host(PG.st.last && PG.online[PG.st.last] ? PG.st.last : "imposter"); this.draw(); };
-    $("#lj").onsubmit = e => { e.preventDefault(); const c = e.target.querySelector("input").value.trim().toLowerCase().replace(/[^a-z0-9]/g, ""); if (c.length < 4) return toast(PG.T("Enter the code from the host's screen.", "Gib den Code vom Gastgeber-Handy ein.")); this.ask(c); };
-  },
+  unmount(){ if (PG.custom) Object.values(PG.custom).forEach(c => c.stop && c.stop()); document.documentElement.classList.remove("pg-night");
+    /* a lobby nobody else knows about closes when you go elsewhere (the tab makes a new one next time, with the same game) */
+    setTimeout(() => { const P = PNet.P; if (P && P.isHost && !P.pub && !P.solo && !P.G && App.route !== "lobby" && P.roster.length <= 1) PNet.leave(true); window.dispatchEvent(new Event("chessnat:route")); }, 0); },
   /* joining: what's your name? */
   ask(code){
     const {T} = PG;
@@ -477,7 +491,7 @@ Views.lobby = {
     if (!main.querySelector(".pg-lob")){
       main.innerHTML = `<div class="page pg pg-lob" data-notr style="max-width:640px"><div class="row pg-lbar"><span class="pill" id="lcode"></span><span class="grow"></span><button class="btn ghost sm" id="lvoice" hidden></button><button class="btn ghost sm" id="lvx" hidden aria-label="${T("Leave voice chat", "Sprachchat verlassen")}">✕</button><button class="btn ghost sm" id="lleave"></button></div><div id="lbody"></div></div>`;
       clearInterval(this.vT); this.vT = setInterval(() => { if (!this.main || !this.main.isConnected || App.route !== "lobby" || !this.main.querySelector(".pg-lob")){ clearInterval(this.vT); return; } this.voiceBar(); }, 1500);
-      const lv = $("#lleave", main); lv.onclick = () => { if (!lv.dataset.armed){ lv.dataset.armed = 1; lv.textContent = T("Sure? Tap again", "Sicher? Nochmal tippen"); setTimeout(() => { if (lv.isConnected){ delete lv.dataset.armed; this.draw(); } }, 3000); return; } PNet.leave(); App.go("games"); };
+      const lv = $("#lleave", main); lv.onclick = () => { if (!lv.dataset.armed){ lv.dataset.armed = 1; lv.textContent = T("Sure? Tap again", "Sicher? Nochmal tippen"); setTimeout(() => { if (lv.isConnected){ delete lv.dataset.armed; this.draw(); } }, 3000); return; } PNet.leave(); App.go("home"); };
     }
     const lv = $("#lleave", main); if (!lv.dataset.armed) lv.textContent = P.solo ? T("End", "Beenden") : P.isHost ? T("Close", "Schließen") : T("Leave", "Verlassen");
     const m = P.isHost ? P.msg : P.msg, conn = P.conn && P.conn.live; this.voiceBar();
@@ -485,16 +499,12 @@ Views.lobby = {
     const body = $("#lbody", main);
     if (!m){ P.t0 = P.t0 || Date.now(); const gone = Date.now() - P.t0 > 12000;
       body.innerHTML = `<div class="pg-stage"><div class="pg-moon">${gone ? "🌑" : "📡"}</div><p class="pg-say">${gone ? T("This lobby isn't there anymore", "Diese Lobby gibt es nicht mehr") : T("Connecting…", "Verbinde…")}<small>${gone ? T("The game is over or the host closed it.", "Das Spiel ist vorbei oder der Gastgeber hat sie geschlossen.") : T("Waiting for the host's phone.", "Warte auf das Handy des Gastgebers.")}</small></p>${gone ? `<button class="btn go big" id="lgone">${T("Back to games", "Zurück zu den Spielen")}</button>` : ""}</div>`; body._json = null;
-      const bg = $("#lgone", body); if (bg) bg.onclick = () => { PNet.leave(true); App.go("games"); }; if (!gone) setTimeout(() => { if (PNet.P === P && !P.msg) this.draw(); }, 12500); return; }
+      const bg = $("#lgone", body); if (bg) bg.onclick = () => { PNet.leave(true); App.go("home"); }; if (!gone) setTimeout(() => { if (PNet.P === P && !P.msg) this.draw(); }, 12500); return; }
     if (!P.isHost && Date.now() - P.last > 15000) toast(T("Lost the host… reconnecting", "Verbindung zum Gastgeber weg… verbinde neu"), 1800);
     if (m.lobby && m.game === "natposter" && !P.solo && !this.npSet && PG.custom.np){ body._json = null; body._lk = null;
       const lv = {custom: "np", k: "lobby", phase: "lobby", round: 0, alive: true, imp: false, mates: [], tasks: [], fake: [], prog: 0, bodies: [], kill: 0, emer: 0, intro: 0, sab: null, sabCd: 0, meet: null, eject: null, deadList: [], bots: (() => { const f = +(m.opts || {}).fill || 0; try { return f && typeof BOTS !== "undefined" ? BOTS.slice(0, f).map((b, i) => ({id: "lb-" + i, name: b.name, av: botCfg(b)})) : []; } catch(e) { return []; } })(), doors: {}, host: P.isHost, lob: {code: P.code, fill: +(m.opts || {}).fill || 0, n: m.players.filter(p => p.on).length, min: PG.online.natposter && PG.online.natposter.minFor ? PG.online.natposter.minFor(m.opts) : 4, arena: (m.opts || {}).mode === "arena", coop: (m.opts || {}).mode === "arena" && (m.opts || {}).team === "coop"}};
       PG.custom.np.draw(body, lv, m, a => { if (a.a === "start") PNet.begin(); else if (a.a === "settings"){ this.npSet = true; PG.custom.np.stop(); this.draw(); } else if (a.a === "invite") this.inviteSheet(m); else if (a.a === "look") App.go("me"); });
       return; }
-    /* a game with a lobby of its own (Song raten: one screen, ready buttons, settings in sheets) */
-    const eL = PG.online[m.game];
-    if (m.lobby && !P.solo && eL && eL.lobbyView && !this.allGames){ if (PG.custom) Object.values(PG.custom).forEach(c => c.stop && c.stop()); document.documentElement.classList.remove("pg-night"); body._json = null; body._lk = null;
-      return eL.lobbyView(body, m, {isHost: P.isHost, invite: () => this.inviteSheet(m), otherGame: () => { this.allGames = true; body._lk = null; this.draw(); }}); }
     if (m.lobby){ if (PG.custom) Object.values(PG.custom).forEach(c => c.stop && c.stop()); return this.lobby(body, m); }
     body._lk = null;
     const v = m.views[PNet.me];
@@ -531,10 +541,14 @@ Views.lobby = {
      share (WhatsApp …) and the QR code with the code for whoever sits next to you */
   inviteSheet(m){
     const {T} = PG, P = PNet.P; if (!P) return; const g = PG.games.find(x => x.id === m.game), gn = g ? T(g.name[0], g.name[1]) : "Chess.nat", fr = typeof Social !== "undefined" && Social.me;
+    PNet.publish();
     const sh = detailSheet(`<div class="pg-ish"><div style="font:900 21px var(--display)">${T("Invite", "Einladen")}</div>
       ${fr ? `<div class="pg-who" style="text-align:left;margin-top:10px">${T("Friends", "Freunde")}</div><div id="ifl" class="list pg-ifl"></div>` : ""}
       <div class="pg-ishr"><div class="pg-qr" id="iqr"></div><div class="pg-ishc"><div class="pg-who" style="text-align:left">${T("Code", "Code")}</div><div class="pg-name" style="letter-spacing:.14em;font-size:32px;line-height:1.1">${esc(P.code.toUpperCase())}</div>
-        <button class="btn go" id="ish" style="margin-top:8px;width:100%">${icon("send", 16)} ${T("Share link", "Link teilen")}</button></div></div></div>`);
+        <button class="btn go" id="ish" style="margin-top:8px;width:100%">${icon("send", 16)} ${T("Share link", "Link teilen")}</button></div></div>
+      <form class="pg-add pg-ijn" id="ijn" autocomplete="off"><input type="text" maxlength="12" placeholder="${T("Someone else's code", "Code von jemand anderem")}" autocapitalize="characters" style="text-transform:uppercase;letter-spacing:.12em;font-weight:800"><button class="btn sm" type="submit">${T("Join", "Beitreten")}</button></form></div>`);
+    sh.el.querySelector("#ijn").onsubmit = ev => { ev.preventDefault(); const c = ev.target.querySelector("input").value.trim().toLowerCase().replace(/[^a-z0-9]/g, ""); if (c.length < 4) return toast(T("Enter the code from the other phone.", "Gib den Code vom anderen Handy ein."));
+      if (c === P.code) return toast(T("That's this lobby.", "Das ist diese Lobby.")); sh.close(); App.go("lobby", {join: c}); };
     PG.qr(PNet.link(P.code)).then(svg => { const q = sh.el.querySelector("#iqr"); if (q) q.innerHTML = svg; });
     sh.el.querySelector("#ish").onclick = async () => { const url = PNet.link(P.code), txt = T(`Join my ${gn} lobby on Chess.nat: `, `Komm in meine ${gn}-Lobby auf Chess.nat: `);
       try { if (navigator.share){ await navigator.share({title: "Chess.nat", text: txt, url}); return; } } catch(e) { if (e && e.name === "AbortError") return; }
@@ -542,52 +556,102 @@ Views.lobby = {
     const fl = sh.el.querySelector("#ifl"); if (fl) PG.friendList(fl, P.code, m.game, m.players.map(p => p.uid).filter(Boolean));
     return sh;
   },
+  /* ===== one lobby for every game (Nathan, Nov 2026: "einheitlich, die Grundlobby bleibt gleich"). The same screen whatever
+     is played: the game at the top (the host taps it and picks another one: party games, chess, games for one phone), the
+     players with "ready" and the invite tile, the game's settings as tiles (a tap opens a card), one big button. A game adds
+     its own tiles and badges through PG.online[game].lobby (Song raten: modes, music, everyone's wish) ===== */
   lobby(body, m){
-    const {T, h} = PG, P = PNet.P, isH = P.isHost, e = PG.online[m.game], g = PG.games.find(x => x.id === m.game);
+    const P = PNet.P, e = PG.online[m.game], g = PG.games.find(x => x.id === m.game);
     if (P.solo) return this.practiceUI(body, m, e, g);
-    document.documentElement.classList.remove("pg-night"); body._json = null;
-    const lk = JSON.stringify([m.players, m.game, m.opts, isH, P.code]); if (body._lk === lk && body.querySelector(".pg-pls")) return; body._lk = lk;
-    const online = m.players.filter(p => p.on), need = e ? Math.max(1, e.min - (e.extra ? e.extra(Object.assign({}, PNet.defaults(m.game), m.opts || {}), false) : 0)) : 2;
-    body.innerHTML = `<div class="pg-stage" style="padding-top:4px">
-      ${isH ? `<div class="unit pg-inv" style="width:100%;margin:0"><div class="pg-qr" id="lqr"></div><div style="flex:1;min-width:0;text-align:left"><div class="pg-who">${T("Join code", "Beitritts-Code")}</div><div class="pg-name" style="letter-spacing:.14em;font-size:38px">${esc(P.code.toUpperCase())}</div>
-          <p class="pg-sub">${T("Scan the QR code with the camera, or open chess-nat.vercel.app → Games → Join.", "QR-Code mit der Kamera scannen oder chess-nat.vercel.app → Spiele → Beitreten.")}</p>
-          <div class="row" style="margin-top:8px"><button class="btn go sm" id="lshare">${icon("send", 16)} ${T("Share link", "Link teilen")}</button></div></div></div>`
-        : `<div class="pg-who">${T("You're in", "Du bist drin")}</div><div class="pg-name">${h(m.players.find(p => p.id === PNet.me) ? m.players.find(p => p.id === PNet.me).name : P.name)}</div>`}
-      <div class="unit" style="width:100%;text-align:left;margin:0"><h3>${T("Players", "Spieler")} <span class="muted" style="font:700 14px var(--body)">${online.length}</span></h3>
-        <div class="pg-pls">${m.players.map(p => `<span class="pg-chip" style="${p.on ? "" : "opacity:.45"}"><i style="width:8px;height:8px;border-radius:50%;background:${p.on ? "var(--go-hi)" : "var(--dim)"};display:inline-block"></i><span>${h(p.name)}${p.id === m.host ? " 👑" : ""}</span>${p.uid && typeof Social !== "undefined" && Social.me && p.uid !== Social.me && Social.rel(p.uid) === "none" ? `<button data-fr="${esc(p.uid)}" title="${T("Add friend", "Als Freund hinzufügen")}" style="width:auto;padding:0 8px;border-radius:999px;color:var(--go-hi)">+ ${T("Friend", "Freund")}</button>` : ""}${isH && p.id !== PNet.me ? `<button data-kick="${esc(p.id)}" aria-label="${T("Remove", "Entfernen")}">×</button>` : ""}</span>`).join("")}</div>
-        ${online.length < need ? `<p class="pg-sub">${T("Waiting for the others to join…", "Warte, bis die anderen beitreten…")}</p>` : ""}</div>
-      ${e && e.lobbyHTML ? e.lobbyHTML(m, isH) : ""}
-      ${typeof Social !== "undefined" && Social.me ? `<div class="unit" style="width:100%;text-align:left;margin:0"><h3>${T("Invite friends", "Freunde einladen")}</h3><p class="pg-sub">${T("Like a puzzle duel: they get a notification and land right here.", "Wie beim Puzzle-Duell: Sie bekommen eine Benachrichtigung und landen direkt hier.")}</p><div id="lfl" class="list" style="margin-top:6px"></div></div>` : ""}
-      ${isH ? `<div class="unit" style="width:100%;text-align:left;margin:0"><h3>${T("Game", "Spiel")}</h3>${m.game === "song" && !this.allGames
-          /* a song quiz lobby is about the song quiz (Nathan): not the whole list of party games, only a way out */
-          ? `<div class="row" style="margin-top:8px;gap:8px;align-items:center"><span class="pg-chip" style="font:800 15px var(--body)">${icon("music", 18)} ${T("Song Quiz", "Song raten")}</span><button class="btn ghost sm" id="lallg">${T("Other game", "Anderes Spiel")}</button></div>`
-          : `<div class="grid2" style="margin-top:8px">${Object.keys(PG.online).map(id => { const gg = PG.games.find(x => x.id === id); return gg ? `<button class="btn ${id === m.game ? "go" : ""}" data-g="${id}" style="justify-content:flex-start;gap:8px">${icon(gg.icon, 20)}<span style="text-align:left">${h(T(gg.name[0], gg.name[1]))}</span></button>` : ""; }).join("")}</div>`}
-          ${e && e.opts && e.opts.length ? e.opts.filter(o => !o.solo && (!o.show || o.show(Object.assign({}, PNet.defaults(m.game), m.opts || {})))).map(o => `<div style="margin-top:12px"><div class="pg-who" style="text-align:left">${h(T(o.l[0], o.l[1]))}</div>${o.cards
-            /* big cards for a choice that needs a word of explanation (game modes): emoji, name, one line */
-            ? `<div class="pg-pkg">${(typeof o.c === "function" ? o.c() : o.c).map(([v, l, d, em]) => `<button class="pg-pk ${String(m.opts[o.k]) === String(v) ? "on" : ""}" data-ok="${o.k}" data-ov="${esc(String(v))}"><span class="e">${em || ""}</span><b>${h(Array.isArray(l) ? T(l[0], l[1]) : l)}</b>${d ? `<small>${h(Array.isArray(d) ? T(d[0], d[1]) : d)}</small>` : ""}</button>`).join("")}</div>`
-            : `<div class="pg-opt">${(typeof o.c === "function" ? o.c() : o.c).map(([v, l]) => `<button class="btn sm ${String(m.opts[o.k]) === String(v) ? "go" : ""}" data-ok="${o.k}" data-ov="${esc(String(v))}">${h(Array.isArray(l) ? T(l[0], l[1]) : l)}</button>`).join("")}</div>`}</div>`).join("") : ""}
-          ${e && e.note ? `<p class="pg-sub" style="margin-top:10px">${h(T(e.note[0], e.note[1]))}</p>` : ""}
-          ${m.game === "natposter" ? `<button class="btn big" id="lnp" style="margin-top:14px;width:100%">🚀 ${T("Back to the station", "Zurück zur Station")}</button>` : ""}
-          <button class="btn go big" id="lgo" style="margin-top:14px" ${online.length < need ? "disabled" : ""}>${online.length < need ? T(`${need} players needed`, `Mindestens ${need} Spieler`) : T("Start", "Los geht's")}</button></div>`
-        : `${m.game === "natposter" ? `<button class="btn go big" id="lnp" style="width:100%">🚀 ${T("Back to the station", "Zurück zur Station")}</button>` : ""}<div class="pg-big" style="min-height:0">${g ? icon(g.icon, 40) : ""}<span class="k">${T("Next game", "Nächstes Spiel")}</span><div class="q">${g ? h(T(g.name[0], g.name[1])) : "…"}</div><p class="pg-hint" style="margin:0">${T("The host starts the game. Keep this screen open.", "Der Gastgeber startet das Spiel. Lass diesen Bildschirm offen.")}</p></div>`}
-    </div>`;
-    const bn2 = !isH && $("#lnp", body); if (bn2) bn2.onclick = () => { this.npSet = false; body._lk = null; this.draw(); };
-    const fl = $("#lfl", body); if (fl) PG.friendList(fl, P.code, m.game, m.players.map(p => p.uid).filter(Boolean));
-    if (e && e.lobbyBind) try { e.lobbyBind(body, m, isH); } catch(err) { console.error(err); }
-    $$("[data-fr]", body).forEach(b => b.onclick = async () => { b.disabled = true; await Social.request(b.dataset.fr); b.textContent = "✓"; });
-    if (isH){
-      const qr = $("#lqr", body); PG.qr(PNet.link(P.code)).then(svg => { if (qr.isConnected) qr.innerHTML = svg; });
-      $("#lshare", body).onclick = async () => { const url = PNet.link(P.code), txt = T(`Join my ${g ? T(g.name[0], g.name[1]) : "game"} lobby on Chess.nat: `, `Komm in meine ${g ? T(g.name[0], g.name[1]) : "Spiele"}-Lobby auf Chess.nat: `);
-        try { if (navigator.share){ await navigator.share({title: "Chess.nat", text: txt, url}); return; } } catch(err) { if (err && err.name === "AbortError") return; }
-        try { await navigator.clipboard.writeText(url); toast(T("Link copied", "Link kopiert")); } catch(err) { prompt("Link", url); } };
-      $$("[data-g]", body).forEach(b => b.onclick = () => { this.allGames = false; PNet.setGame(b.dataset.g); });
-      const ag = $("#lallg", body); if (ag) ag.onclick = () => { this.allGames = true; body._lk = null; this.lobby(body, m); };
-      $$("[data-ok]", body).forEach(b => b.onclick = () => { const o = e.opts.find(x => x.k === b.dataset.ok), v = (typeof o.c === "function" ? o.c() : o.c).find(c => String(c[0]) === b.dataset.ov)[0]; PNet.setOpt(o.k, v); });
-      $$("[data-kick]", body).forEach(b => b.onclick = () => PNet.kick(b.dataset.kick));
-      const go = $("#lgo", body); if (go) go.onclick = () => PNet.begin();
-      const bn = $("#lnp", body); if (bn) bn.onclick = () => { this.npSet = false; body._lk = null; this.draw(); };
-    }
-  }
+    return this.base(body, m);
+  },
+  /* the games to pick from: what is played together first, then the ones for one phone */
+  games(){ const {T} = PG, L = [], add = (id, e, n, d, one) => { if (!L.some(x => x.id === id)) L.push({id, e, n, d, one}); };
+    const G1 = id => PG.games.find(x => x.id === id), art = id => (PG.ART[id] || ["🎲"])[0], nm = g => T(g.name[0], g.name[1]), sub = g => T(g.sub[0], g.sub[1]);
+    if (G1("song")) add("song", art("song"), nm(G1("song")), sub(G1("song")));
+    if (PG.online.chess) add("chess", "♟️", T("Chess", "Schach"), T("Two play, the others watch.", "Zwei spielen, die anderen schauen zu."));
+    if (G1("natposter")) add("natposter", "🚀", "Natposter", T("Space station, tasks, a traitor.", "Raumstation, Aufgaben, ein Verräter."));
+    if (G1("arena")) add("arena", art("arena"), nm(G1("arena")), sub(G1("arena")));
+    PG.games.forEach(x => add(x.id, art(x.id), nm(x), sub(x), !PG.online[x.id]));
+    return L; },
+  gameOf(m){ const {T} = PG, id = m.game === "natposter" && (m.opts || {}).mode === "arena" ? "arena" : m.game; return this.games().find(x => x.id === id) || {id, e: "🎲", n: id, d: ""}; },
+  /* the host picks the game: every game on one screen */
+  gameSheet(){ const {T, h} = PG, P = PNet.P; if (!P || !P.isHost || !P.msg) return; const cur = this.gameOf(P.msg).id;
+    const sh = detailSheet(`<div class="sgs" data-notr><div class="sgs-h">${T("What do we play?", "Was spielen wir?")}</div><div class="sgs-games">${this.games().map(x => `<button class="sgs-g ${x.id === cur ? "on" : ""}" data-gm="${h(x.id)}"><span>${x.e}</span><b>${h(x.n)}</b>${x.one ? `<small>📱 ${T("one phone", "ein Handy")}</small>` : ""}</button>`).join("")}</div></div>`);
+    sh.el.querySelectorAll("[data-gm]").forEach(b => b.onclick = () => { const id = b.dataset.gm; PG.vib(10); sh.close(); this.npSet = false;
+      if (id === "arena" || id === "natposter"){ if (P.game !== "natposter") PNet.setGame("natposter"); PNet.setOpt("mode", id === "arena" ? "arena" : "np"); PG.st.lobbyGame = "natposter"; PG.persist(); }
+      else if (id !== P.game) PNet.setGame(id); }); },
+  base(body, m){
+    const {T, h} = PG, P = PNet.P, isH = P.isHost, me = PNet.me, gid = m.game, e = PG.online[gid], X = (e && e.lobby) || {}, G0 = this.gameOf(m);
+    document.documentElement.classList.remove("pg-night"); body._json = null; body._lk = null;
+    const ctx = {isHost: isH, invite: () => this.inviteSheet(m), redraw: () => { body._lbk = null; const P2 = PNet.P; if (P2 && P2.msg && P2.msg.lobby && App.route === "lobby" && body.isConnected) this.base(body, P2.msg); }};
+    if (X.pre) try { X.pre(m, ctx); } catch(err) { console.error(err); }
+    const o = Object.assign({}, PNet.defaults(gid), m.opts || {}), myRdy = !!(P.myLob && P.myLob.rdy && P.myLob.ep === m.rep);
+    const key = JSON.stringify([m.players, gid, o, isH, m.host, m.rep, m.res ? (m.res.gid || m.res.at || 1) : 0, myRdy, X.key ? X.key(m) : 0, this.npSet]);
+    if (body._lbk === key && body.querySelector(".sgl")) return; body._lbk = key;
+    const pls = m.players, on = pls.filter(p => p.on), host = pls.find(p => p.id === m.host), ready = !!e && !e.noReady;
+    const extra = e && e.extra ? e.extra(o, false) : 0, need = e ? Math.max(1, e.min - extra) : 1;
+    const need2 = ready ? on.filter(p => p.id !== m.host && (p.cap || []).includes("rdy")) : [], wait = need2.filter(p => !p.rdy);
+    /* the players: avatar, name, ready or not, and what the game shows about them (Song raten: their music wish) */
+    const ptile = p => { let w = null; try { w = X.badge ? X.badge(p.lw, o) : null; } catch(err) {}
+      const st = p.id === m.host ? `<small class="hs">👑 ${T("Host", "Gastgeber")}</small>` : !p.on ? `<small>${T("away", "weg")}</small>` : !ready ? `<small class="ok">${T("here", "dabei")}</small>` : p.rdy ? `<small class="ok">✓ ${T("Ready", "Bereit")}</small>` : `<small>${T("not ready", "nicht bereit")}</small>`;
+      return `<div class="sgl-p ${p.on ? "" : "off"} ${ready && p.rdy && p.id !== m.host ? "rdy" : ""} ${p.id === me ? "me" : ""}"><span class="sgl-av">${lbFace(p, 42)}${w ? `<span class="sgl-w" title="${h(w[1])}">${w[0]}</span>` : ""}</span>
+        <b>${h(p.name)}</b>${st}${isH && p.id !== me ? `<button class="sgl-k" data-kick="${h(p.id)}" aria-label="${T("Remove", "Entfernen")}">×</button>` : ""}</div>`; };
+    const grid = pls.map(ptile).join("") + `<button class="sgl-p sgl-inv" data-x="inv"><span class="sgl-plus">＋</span><b>${T("Invite", "Einladen")}</b><small>${T("friends · link · QR", "Freunde · Link · QR")}</small></button>`;
+    /* the settings: one tile each; the host taps to change, the others see what is set */
+    const tile = (x, em, lab, val, sub, wide, cls) => isH ? `<button class="sgl-t ${wide ? "wide" : ""} ${cls || ""}" data-x="${x}"><span class="e">${em}</span><span class="tx"><small>${lab}</small><b>${val}</b>${sub ? `<i>${sub}</i>` : ""}</span><span class="chev">›</span></button>`
+      : `<div class="sgl-t ro ${wide ? "wide" : ""} ${cls || ""}"><span class="e">${em}</span><span class="tx"><small>${lab}</small><b>${val}</b>${sub ? `<i>${sub}</i>` : ""}</span></div>`;
+    let set = "";
+    if (X.tiles) set = X.tiles(o, isH, m, tile, ctx);
+    else if (e){ const L = this.optList(e, o); set = L.map((x, i) => { const v = this.optVal(x, o[x.k]); return tile("o:" + x.k, v.e, h(T(x.l[0], x.l[1])), h(v.l), v.d ? h(v.d) : "", x.cards || (i === L.length - 1 && L.length % 2 === 1)); }).join(""); }
+    else set = `<div class="sgl-t ro wide"><span class="e">📱</span><span class="tx"><small>${T("One phone", "Ein Handy")}</small><b>${T("Pass it around", "Reihum weitergeben")}</b><i>${T("This game runs on one phone, the host's.", "Dieses Spiel läuft auf einem Handy, dem des Gastgebers.")}</i></span></div>`;
+    /* the one big button */
+    let btn, st, alt = ""; const names = L2 => L2.map(p => p.name).join(", ");
+    const foot = X.foot ? X.foot(m, {isH, on, wait, need, myRdy, host}) : null;
+    if (foot){ btn = foot.btn; st = foot.st; alt = foot.alt || ""; }
+    else if (!e){ btn = isH ? `<button class="btn go big sgl-go" data-x="local">📱 ${T("Start on this phone", "Auf diesem Handy starten")}</button>` : `<button class="btn big sgl-go" disabled>📱 ${h(G0.n)}</button>`;
+      st = isH ? T("Then pass your phone around.", "Dann gebt dein Handy reihum weiter.") : T(`${host ? host.name : "The host"} starts it on their phone.`, `${host ? host.name : "Der Gastgeber"} startet es auf seinem Handy.`); }
+    else if (isH){
+      if (on.length < Math.max(2, need)){ btn = `<button class="btn go big sgl-go" data-x="inv">＋ ${T("Invite friends", "Freunde einladen")}</button>`;
+        st = on.length < 2 ? T("You're alone in the lobby. Friends get a notification and land right here.", "Du bist noch allein. Freunde bekommen eine Benachrichtigung und landen direkt hier.") : T(`At least ${need} players`, `Mindestens ${need} Spieler`); }
+      else if (wait.length){ btn = `<button class="btn big sgl-go" data-x="go" disabled>${T("Waiting for", "Warte auf")} ${h(names(wait))}</button>`; st = T(`${need2.length - wait.length} of ${need2.length} ready · you start once everyone is`, `${need2.length - wait.length} von ${need2.length} bereit · du startest, sobald alle bereit sind`); }
+      else { btn = `<button class="btn go big sgl-go pulse" data-x="go">▶ ${T("Start", "Los geht's")}</button>`; st = ready ? T("Everyone is ready.", "Alle sind bereit.") : ""; } }
+    else if (!ready){ btn = `<button class="btn big sgl-go" disabled>${T("The host starts", "Der Gastgeber startet")}</button>`; st = ""; }
+    else { const w2 = wait.filter(p => p.id !== me);
+      btn = myRdy ? `<button class="btn big sgl-go done" data-x="rdy">✓ ${T("Ready", "Bereit")}</button>` : `<button class="btn go big sgl-go" data-x="rdy">${T("Ready", "Bereit")}</button>`;
+      st = myRdy ? (w2.length ? T(`Waiting for ${names(w2)}`, `Warte auf ${names(w2)}`) : T(`${host ? host.name : "The host"} starts the game`, `${host ? host.name : "Der Gastgeber"} startet gleich`)) + " · " + T("tap again to undo", "nochmal tippen = doch nicht")
+        : X.hint ? X.hint(o) : T("Tap “Ready” when you are.", "Tipp auf „Bereit“, wenn du so weit bist."); }
+    /* a party game that also works on one phone: the host can play it that way too */
+    if (isH && e && !foot && PG.games.some(x => x.id === gid) && !e.direct && gid !== "natposter") alt += `<button class="btn ghost sm sgl-alt" data-x="local">📱 ${T("Rather on one phone", "Lieber an einem Handy")}</button>`;
+    if (gid === "natposter") alt += `<button class="btn ghost sm sgl-alt" data-x="station">🚀 ${T("Back to the station", "Zurück zur Station")}</button>`;
+    body.innerHTML = `<div class="sgl"><div class="sgl-hd">${isH ? `<button class="sgl-ti sgl-gm" data-x="game">` : `<span class="sgl-ti">`}<span class="sgl-ge">${G0.e}</span><span>${h(G0.n)}</span>${isH ? `<i class="sgl-sw">⇄</i></button>` : `</span>`}${X.head ? X.head(m, ctx) : ""}</div>
+      <div><div class="sgl-lab">${T("Players", "Spieler")} <span>${on.length}</span></div><div class="sgl-pls">${grid}</div></div>
+      ${set ? `<div class="sgl-set">${set}</div>` : ""}
+      <div class="sgl-foot">${btn}${st ? `<p class="sgl-st">${h(st)}</p>` : ""}${alt}</div></div>`;
+    body.querySelectorAll("[data-x]").forEach(b => b.onclick = () => { const x = b.dataset.x; PG.vib(10);
+      if (X.click) { let done = false; try { done = X.click(x, m, ctx); } catch(err) { console.error(err); } if (done) return; }
+      if (x === "inv") return ctx.invite();
+      if (x === "rdy"){ PNet.lobSet({rdy: !myRdy}); try { Sound.tap(); } catch(err) {} ctx.redraw(); return; }
+      if (!isH) return;
+      if (x === "game") return this.gameSheet();
+      if (x === "go") return PNet.begin();
+      if (x === "local") return App.go("party", {g: gid === "natposter" && o.mode === "arena" ? "arena" : gid});
+      if (x === "station"){ this.npSet = false; body._lbk = null; this.draw(); return; }
+      if (x.startsWith("o:")) return this.optSheet(e, x.slice(2)); });
+    /* removing someone: tap the ×, then once more to be sure */
+    body.querySelectorAll("[data-kick]").forEach(b => b.onclick = ev => { ev.stopPropagation(); if (!b.classList.contains("armed")){ b.classList.add("armed"); b.textContent = T("Remove?", "Entfernen?"); setTimeout(() => { if (b.isConnected){ b.classList.remove("armed"); b.textContent = "×"; } }, 3000); return; } PNet.kick(b.dataset.kick); });
+  },
+  /* a game's settings, as tiles and cards */
+  optList(e, o){ return (e.opts || []).filter(x => !x.solo && !x.hide && (typeof x.c === "function" || Array.isArray(x.c)) && (!x.show || x.show(o))); },
+  optVal(x, v){ const {T} = PG, L = typeof x.c === "function" ? x.c() : x.c, c = L.find(y => String(y[0]) === String(v)) || L[0] || [v, String(v)];
+    const l = Array.isArray(c[1]) ? T(c[1][0], c[1][1]) : String(c[1]), d = c[2] ? (Array.isArray(c[2]) ? T(c[2][0], c[2][1]) : c[2]) : "";
+    const m2 = /^(\p{Extended_Pictographic}[️‍\p{Extended_Pictographic}]*)\s*(.*)$/u.exec(l);
+    return {e: c[3] || (m2 ? m2[1] : OPT_E[x.k] || "⚙️"), l: m2 ? m2[2] : l, d}; },
+  optSheet(e, k){ const {T, h} = PG, P = PNet.P, x = (e.opts || []).find(y => y.k === k); if (!x || !P) return; const cur = String((P.opts || {})[k] != null ? P.opts[k] : x.d), L = typeof x.c === "function" ? x.c() : x.c;
+    const sh = detailSheet(`<div class="sgs" data-notr><div class="sgs-h">${h(T(x.l[0], x.l[1]))}</div><div class="${x.cards ? "pg-pkg sgs-modes" : "sgs-col"}">${L.map(c => { const v = this.optVal(x, c[0]);
+      return x.cards ? `<button class="pg-pk ${String(c[0]) === cur ? "on" : ""}" data-ov="${h(String(c[0]))}"><span class="e">${v.e}</span><b>${h(v.l)}</b>${v.d ? `<small>${h(v.d)}</small>` : ""}</button>`
+        : `<button class="sgs-big ${String(c[0]) === cur ? "on" : ""}" data-ov="${h(String(c[0]))}">${v.e !== "⚙️" ? `<span class="e">${v.e}</span>` : ""}<span><b>${h(v.l)}</b>${v.d ? `<small>${h(v.d)}</small>` : ""}</span></button>`; }).join("")}</div></div>`);
+    sh.el.querySelectorAll("[data-ov]").forEach(b => b.onclick = () => { const c = L.find(y => String(y[0]) === b.dataset.ov); if (c) PNet.setOpt(k, c[0]); PG.vib(8); sh.close(); }); },
 };
 
 /* ---- QR code (vendor/qrcode.js, loaded the first time it's needed) ---- */
@@ -603,7 +667,7 @@ const PG_REINV = 6000;
 /* a lobby opened from a friend's "Play" button: as soon as the lobby has its code, that friend gets the invite */
 PG.inviteSoon = (to, game) => { let n = 0; const go = async () => { const P = PNet.P, code = P && P.code; if (!code){ if (++n < 40) setTimeout(go, 250); return; }
     if (typeof Social === "undefined" || !Social.me || (pgInvited[code + to] && Date.now() - pgInvited[code + to] < PG_REINV)) return; pgInvited[code + to] = Date.now();
-    try { const {error} = await Social.sb.from("chess_invites").insert({from_id: Social.me, to_id: to, code, tc: ("p:" + game).slice(0, 12)}); if (error) throw error;
+    PNet.publish(); try { const {error} = await Social.sb.from("chess_invites").insert({from_id: Social.me, to_id: to, code, tc: ("p:" + game).slice(0, 12)}); if (error) throw error;
       toast(PG.T("Invite sent to ", "Einladung geschickt an ") + Social.P(to).name + " 📨", 2600); PG.vib(15); }
     catch(e) { delete pgInvited[code + to]; toast(PG.T("Couldn't invite: ", "Einladen ging nicht: ") + (e.message || e), 3500); } }; go(); };
 PG.friendList = (box, code, game, inLobby) => {
@@ -621,7 +685,7 @@ PG.friendList = (box, code, game, inLobby) => {
     $$("[data-inv]", box).forEach(b => b.onclick = async () => { b.disabled = true;
       const {error} = await Social.sb.from("chess_invites").insert({from_id: me, to_id: b.dataset.inv, code, tc: ("p:" + game).slice(0, 12)});
       if (error){ b.disabled = false; toast(T("Couldn't send: ", "Ging nicht: ") + error.message, 3500); return; }
-      pgInvited[code + b.dataset.inv] = Date.now(); PG.vib(15); draw(); });
+      pgInvited[code + b.dataset.inv] = Date.now(); PNet.publish(); PG.vib(15); draw(); });
     /* the "Invited ✓" turns back into "Invite again" by itself */
     const wait = ids.map(id => pgInvited[code + id]).filter(at => at && Date.now() - at < PG_REINV).map(at => PG_REINV - (Date.now() - at));
     if (wait.length) box._re = setTimeout(draw, Math.min(...wait) + 50); };
@@ -638,6 +702,44 @@ PG.friendList = (box, code, game, inLobby) => {
 .pg-inv{display:flex;gap:14px;align-items:center}
 .pg-ifl{margin-top:4px;max-height:38vh;overflow-y:auto}.pg-ifl .li{padding:7px 0}
 .pg-ishr{display:flex;gap:14px;align-items:center;margin-top:12px;padding-top:12px;border-top:1px solid var(--line)}.pg-ishr .pg-qr{width:116px;height:116px}.pg-ishc{flex:1;min-width:0}
+.sgl{display:flex;flex-direction:column;gap:12px;padding-top:2px}
+.sgl-hd{display:flex;align-items:center;gap:8px}.sgl-ti{display:flex;align-items:center;gap:8px;font:900 22px var(--display);flex:1;min-width:0;white-space:nowrap}.sgl-ti svg{flex:none}.sgl-ti span{overflow:hidden;text-overflow:ellipsis}
+.sgl-rk,.sgl-res{flex:none;border:0;background:var(--panel-2);color:inherit;border-radius:999px;padding:7px 12px;font:800 13px var(--body);cursor:pointer;white-space:nowrap}
+.sgl-res{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;background:color-mix(in srgb,#FFC93C 22%,var(--panel-2))}
+.sgl-lab{font:800 12px var(--body);letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin:0 0 6px}.sgl-lab span{color:var(--fg);margin-left:3px}
+.sgl-pls{display:grid;grid-template-columns:repeat(auto-fill,minmax(100px,1fr));gap:8px;max-height:222px;overflow-y:auto;overscroll-behavior:contain}
+.sgl-p{position:relative;display:flex;flex-direction:column;align-items:center;gap:3px;padding:10px 6px 8px;border-radius:16px;background:var(--panel);box-shadow:inset 0 0 0 1px var(--hair,rgba(255,255,255,.06));text-align:center;min-width:0;border:0;color:inherit;font:inherit}
+.sgl-p b{font:800 14px var(--body);max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.sgl-p small{font:800 11.5px var(--body);color:var(--muted);white-space:nowrap}.sgl-p small.ok{color:var(--go-hi)}.sgl-p small.hs{color:#FFC93C}
+.sgl-p.rdy{box-shadow:inset 0 0 0 2px var(--go);background:color-mix(in srgb,var(--go) 14%,var(--panel))}.sgl-p.off{opacity:.45}
+.sgl-av{position:relative;display:grid;place-items:center;width:46px;height:46px}.sgl-ini{display:grid;place-items:center;border-radius:50%;background:var(--panel-3);font:900 18px var(--display)}
+.sgl-w{position:absolute;right:-9px;bottom:-3px;width:24px;height:24px;border-radius:50%;display:grid;place-items:center;font-size:14px;background:var(--panel-2);box-shadow:0 0 0 2px var(--panel)}
+.sgl-k{position:absolute;top:3px;right:3px;border:0;background:none;color:var(--muted);font:800 17px/1 var(--body);min-width:26px;height:26px;border-radius:13px;cursor:pointer;padding:0}.sgl-k.armed{padding:0 8px;background:var(--bad,#E2523E);color:#fff;font-size:11.5px}
+.sgl-inv{cursor:pointer;background:none;box-shadow:inset 0 0 0 2px rgba(127,178,74,.55)}.sgl-inv:active,.sgl-t:active{transform:scale(.97)}
+.sgl-plus{width:46px;height:46px;border-radius:50%;display:grid;place-items:center;font:900 26px var(--display);background:color-mix(in srgb,var(--go) 24%,transparent);color:var(--go-hi)}
+.sgl-set{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.sgl-t{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:16px;background:var(--panel);border:0;color:inherit;font:inherit;text-align:left;min-width:0;cursor:pointer;box-shadow:inset 0 0 0 1px var(--hair,rgba(255,255,255,.06));min-height:58px}
+.sgl-t.wide{grid-column:1/-1}.sgl-t .e{flex:none;font-size:26px;line-height:1}.sgl-t .tx{display:flex;flex-direction:column;min-width:0;flex:1}
+.sgl-t small{font:800 10.5px var(--body);letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}.sgl-t b{font:800 16px var(--body);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sgl-t i{font:600 12.5px var(--body);font-style:normal;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.sgl-t .chev{flex:none;font:900 24px/1 var(--display);color:var(--muted)}.sgl-t.ro{cursor:default}.sgl-t:not(.wide) .chev{display:none}
+.sgl-t.wish{background:color-mix(in srgb,#B65CE0 18%,var(--panel));box-shadow:inset 0 0 0 1.5px color-mix(in srgb,#B65CE0 55%,transparent)}
+.sgl-foot{display:flex;flex-direction:column;gap:6px}.sgl-go{width:100%;min-height:58px;font-size:19px}.sgl-go.done{background:var(--panel-2);color:var(--go-hi);box-shadow:inset 0 0 0 2px var(--go)}.sgl-go[disabled]{opacity:.65}
+.sgl-go.pulse{animation:sglP 1.6s ease-in-out infinite}@keyframes sglP{50%{box-shadow:0 0 0 6px color-mix(in srgb,var(--go) 30%,transparent),inset 0 -4px 0 var(--go-deep,rgba(0,0,0,.25))}}
+.sgl-st{margin:0;text-align:center;font:700 13px/1.35 var(--body);color:var(--muted)}
+.sgs-h{font:900 21px var(--display);margin:0 0 10px}.sgs-or{text-align:left;margin:14px 0 6px}
+.sgs-modes .pg-pk{position:relative;min-height:84px}.sgs-modes .pg-pk small{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}.sgs-pl{margin-top:3px;font:800 11px var(--body);color:var(--go-hi)}.sgs-og{width:100%;margin-top:10px}
+.sgs-cats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.sgs-cat{display:flex;flex-direction:column;align-items:center;gap:3px;padding:9px 4px;border-radius:12px;border:2px solid transparent;background:var(--panel-2);color:inherit;font:inherit;cursor:pointer;min-width:0}
+.sgs-cat span{font-size:22px;line-height:1.1}.sgs-cat b{font:800 12px/1.2 var(--body);text-align:center;overflow-wrap:anywhere}.sgs-cat.on,.sgs-big.on{border-color:var(--go);background:color-mix(in srgb,var(--go) 18%,var(--panel-2))}
+.sgs-big{display:flex;gap:12px;align-items:center;width:100%;padding:12px;border-radius:16px;border:2px solid transparent;background:var(--panel-2);color:inherit;font:inherit;text-align:left;cursor:pointer}
+.sgs-big .e{font-size:28px;line-height:1}.sgs-big b{display:block;font:800 16px var(--body)}.sgs-big small{display:block;color:var(--muted);font:600 12.5px/1.3 var(--body)}
+.sgs-col{display:flex;flex-direction:column;gap:8px}.sgs-n{display:grid;grid-template-columns:1fr 1fr;gap:8px}.sgs-n .sgs-big{flex-direction:column;gap:0;align-items:center}.sgs-n b{font:900 30px var(--display)}
+.sgs-r{margin-top:10px}.sgs-r .pg-who{text-align:left}.sgs-f{margin:0 0 10px}.sgs-pl{margin-bottom:12px}
+.sgl-gm{border:0;background:none;color:inherit;padding:0;cursor:pointer;text-align:left}.sgl-ge{flex:none;font-size:24px;line-height:1}.sgl-sw{flex:none;font-style:normal;font:900 15px var(--body);color:var(--go-hi);background:color-mix(in srgb,var(--go) 18%,var(--panel-2));border-radius:999px;padding:3px 9px;margin-left:2px}
+.sgl-alt{align-self:center;margin-top:2px}
+.sgs-games{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}
+.sgs-g{display:flex;flex-direction:column;align-items:center;gap:3px;padding:11px 4px 9px;border-radius:14px;border:2px solid transparent;background:var(--panel-2);color:inherit;font:inherit;cursor:pointer;min-width:0}
+.sgs-g span{font-size:26px;line-height:1.1}.sgs-g b{font:800 12.5px/1.2 var(--body);text-align:center;overflow-wrap:anywhere}.sgs-g small{font:700 10.5px var(--body);color:var(--muted)}.sgs-g.on{border-color:var(--go);background:color-mix(in srgb,var(--go) 18%,var(--panel-2))}
+.pg-ijn{margin-top:12px}
 .pg-qr{width:132px;height:132px;flex:0 0 auto;background:#fff;border-radius:10px;padding:6px}
 .pg-qr svg{width:100%;height:100%;display:block}
 .pg-btns{display:flex;flex-direction:column;gap:8px;width:100%;max-width:400px;align-items:stretch}
