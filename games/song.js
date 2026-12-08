@@ -303,7 +303,7 @@
   /* ---------- one player for every clip. It is loaded ahead (while the phone is passed on, or during the 3-2-1), and every clip starts
      at its first second (or where the last part stopped): the clip's time only starts counting once the sound really plays.
      The iPhone only plays sound a tap started: the first tap in the game wakes the player; it counts as music (plays on silent too) ---------- */
-  const SA = (() => { const au = new Audio(); au.preload = "auto"; au.setAttribute("playsinline", ""); let ok = false, key = null, tok = 0, stopT = 0, wdT = 0, att = 0, starts = [], dl = 0, dlWant = 0, dlT = 0, cur = null;
+  const SA = (() => { const au = new Audio(); au.preload = "auto"; au.setAttribute("playsinline", ""); let ok = false, key = null, tok = 0, stopT = 0, wdT = 0, att = 0, starts = [], dl = 0, dlWant = 0, dlT = 0, cur = null, hAt = 0;
     try { au.preservesPitch = true; au.webkitPreservesPitch = true; au.mozPreservesPitch = true; } catch(e) {}
     const silent = (() => { const n = 1600, b = new Uint8Array(44 + n), dv = new DataView(b.buffer), w = (o2, str) => [...str].forEach((ch, i) => { b[o2 + i] = ch.charCodeAt(0); });
       w(0, "RIFF"); dv.setUint32(4, 36 + n, true); w(8, "WAVEfmt "); dv.setUint32(16, 16, true); dv.setUint16(20, 1, true); dv.setUint16(22, 1, true); dv.setUint32(24, 8000, true); dv.setUint32(28, 8000, true); dv.setUint16(32, 1, true); dv.setUint16(34, 8, true); w(36, "data"); dv.setUint32(40, n, true); b.fill(128, 44);
@@ -315,11 +315,14 @@
     const go = (k, url, secs, onNeed, from, again) => { if (key !== k) return; music(true); clearTimeout(stopT); clearTimeout(wdT); const me = ++att; let heard = false;
       /* only the newest try counts: an older one that gets aborted by the fresh load says nothing */
       const live = () => key === k && me === att;
-      const arm = () => { heard = true; au.removeEventListener("playing", arm); if (!live()) return; clearTimeout(wdT); clearTimeout(stopT); if (secs) stopT = setTimeout(() => { if (key === k) try { au.pause(); } catch(e) {} }, secs * 1000); };
+      const arm = () => { heard = true; au.removeEventListener("playing", arm); if (!live()) return;
+        /* the moment the sound really started on this phone (Nathan: the time counts from what you hear, not from the plan) */
+        if (!hAt) hAt = Date.now() - Math.max(0, Math.min(3, (au.currentTime || 0) - (from || 0))) * 1000; clearTimeout(wdT); clearTimeout(stopT); if (secs) stopT = setTimeout(() => { if (key === k) try { au.pause(); } catch(e) {} }, secs * 1000); };
       /* no sound within 2.5 s (the clip didn't load or the phone stalled): once more, freshly loaded; still nothing: "Tap to listen" */
-      const fail = why => { if (!live() || heard) return; clearTimeout(wdT); au.removeEventListener("playing", arm);
+      const fail = why => { if (!live() || heard) return; clearTimeout(wdT);
         /* still loading (slow network): wait once more without starting the download anew; broken: load it fresh */
-        if (!again){ if (au.error || au.networkState !== 2) try { au.src = url; au.load(); } catch(e) {} return go(k, url, secs, onNeed, from, true); }
+        if (!again){ au.removeEventListener("playing", arm); if (au.error || au.networkState !== 2) try { au.src = url; au.load(); } catch(e) {} return go(k, url, secs, onNeed, from, true); }
+        /* "Tap to listen" shows; if the clip still arrives on its own a moment later, it plays and counts from then */
         noSound(why, url); onNeed && onNeed(); };
       try { au.pause(); au.muted = false; if (au.src !== url) au.src = url; try { au.currentTime = from || 0; } catch(e) {} au.addEventListener("playing", arm);
         Promise.resolve(au.play()).then(() => { ok = true; }).catch(e => { if (!live() || heard) return; if (!e || e.name === "NotAllowedError"){ clearTimeout(wdT); au.removeEventListener("playing", arm); noSound("blocked", url); onNeed && onNeed(); } else if (e.name !== "AbortError") fail(e.name || "error"); });
@@ -330,6 +333,8 @@
     const sched = (k, url, parts, onNeed) => { cur = {k, url, parts, onNeed}; const t = Date.now(); starts = parts.filter(p => p.at + dl + p.len * 1000 > t).map(p => { const at = p.at + dl, late = Math.max(0, t - at), off = late > 300 ? late / 1000 : 0;
       return setTimeout(() => go(k, url, p.len - off, onNeed, (p.from || 0) + off), Math.max(0, at - t)); }); };
     return {au, get ok(){ return ok; }, get key(){ return key; },
+      /* when this question's sound really started here (0: not yet), and whether it plays right now */
+      get heardAt(){ return hAt; }, get playing(){ return !!hAt && !au.paused; },
       unlock(){ music(true); if (ok || key || (au.src && OKURL.test(au.src)) || (typeof PVoice !== "undefined" && (PVoice.on || PVoice.starting))) return;
         try { au.muted = true; au.src = silent; Promise.resolve(au.play()).then(() => { if (au.src === silent){ au.pause(); au.muted = false; } ok = true; }).catch(() => { if (au.src === silent) au.muted = false; }); } catch(e) {} },
       /* load the clip now (played without sound for a moment, so the iPhone really loads it, then back to the start); done() once it can play */
@@ -338,13 +343,13 @@
         const fin = () => { if (fired) return; fired = true; clearTimeout(to); au.removeEventListener("error", bad); au.removeEventListener("playing", fin); au.removeEventListener("canplaythrough", fin);
           if (my === tok && !key){ try { au.pause(); au.currentTime = 0; } catch(e) {} au.muted = false; } if (done) done(); };
         if (!OKURL.test(url || "")) return fin();
-        key = null; halt(); music(true);
+        key = null; hAt = 0; halt(); music(true);
         if (au.src === url && au.readyState >= 4) return fin();
         if (au.src !== url) au.src = url;
         to = setTimeout(fin, 3500); au.addEventListener("canplaythrough", fin); au.addEventListener("playing", fin); au.addEventListener("error", bad);
         try { au.muted = true; Promise.resolve(au.play()).catch(() => { if (my === tok && !key) au.muted = false; }); } catch(e) {} },
       /* the parts of a clip at the moments the host set ([{at, len, from}]) */
-      plan(k, url, parts, onNeed){ if (key === k || !OKURL.test(url || "")) return; key = k; tok++; halt(); music(true);
+      plan(k, url, parts, onNeed){ if (key === k || !OKURL.test(url || "")) return; key = k; tok++; hAt = 0; halt(); music(true);
         if (au.src !== url){ au.src = url; try { au.load(); } catch(e) {} } sched(k, url, parts, onNeed); },
       /* the host changed the plan (more listening): the part that plays now goes on, the rest is set anew */
       replan(k, url, parts, onNeed){ if (key !== k) return this.plan(k, url, parts, onNeed); starts.forEach(clearTimeout); starts = []; sched(k, url, parts.filter(p => p.at > Date.now() - 80), onNeed); },
@@ -362,7 +367,7 @@
         if (Math.abs(diff) <= 25){ if (au.playbackRate !== 1) au.playbackRate = 1; dl = dlWant; return; }
         const r = diff > 0 ? .9 : 1.1; if (au.playbackRate !== r) au.playbackRate = r; dl += (1 - r) * el; },
       get lagMs(){ return Math.round(dl); }, get lagWant(){ return dlWant; }, get rate(){ return au.playbackRate; },
-      stop(){ key = null; tok++; halt(); try { au.pause(); } catch(e) {} au.muted = false; music(false); }}; })();
+      stop(){ key = null; tok++; hAt = 0; halt(); try { au.pause(); } catch(e) {} au.muted = false; music(false); }}; })();
   /* ---------- singing along over the voice chat (Nathan): a voice reaches the others a little late (the network and the phones'
      sound buffers), so whoever sings along to their music sounds behind it on every other phone. Each phone measures how late every
      voice arrives (WebRTC statistics: half the round trip, the jitter buffer and the phones' own sound path) and, while someone else
@@ -484,6 +489,9 @@
     /* the 3-2-1; the pause between the parts of "longer and longer"; how late an answer may arrive and still count for the part
        before; a preview is 30 s; the timeline is won with 8 cards */
     const COUNT = 1700, GAP = 2500, LAT = 400, SEG = 30, GOAL = 8;
+    /* Buzzer: after the first right answer the others still have this long to come in; whoever was faster on their own phone
+       (from their own sound to their tap) takes it, not whose answer happened to reach the host first (Nathan: fair) */
+    const FAIR = 1200;
     const speedPts = ms => ms <= 2000 ? 3 : ms <= 4000 ? 2 : ms <= 7000 ? 1 : 0;
     const LINES = [[0, 1, 2], [3, 4, 5], [6, 7, 8], [0, 3, 6], [1, 4, 7], [2, 5, 8], [0, 4, 8], [2, 4, 6]];
     const GLAB = g => g === "pl" ? T("playlist", "Playlist") : G[g] ? G[g][0] + " " + T(G[g][2], G[g][1]) : "";
@@ -624,7 +632,7 @@
         /* no songs came: the host tries again (the server, then the mix) */
         if (a.a === "retry" && id === Gm.host && s.phase === "fail"){ s.loading = 0; this.wait(Gm, api, 6); return; }
         if (a.a === "more"){ if (s.phase !== "play" || s.ans[id] || !players(Gm).includes(id) || !this.canMore(Gm)) return; s.more[id] = 1; if (players(Gm).filter(x => !s.ans[x]).every(x => s.more[x])) this.extend(Gm); return; }
-        if (s.phase !== "play" || s.ans[id] || !players(Gm).includes(id) || now() < s.t0 - 300 || (c.mode === "fast" && s.win)) return;
+        if (s.phase !== "play" || s.ans[id] || !players(Gm).includes(id) || now() < s.t0 - 300 || (c.mode === "fast" && s.win && now() >= s.winT)) return;
         const cur = s.cur, t = now(), hostMs = Math.max(0, t - s.t0), cms = +a.ms, ms = isFinite(cms) && cms >= 0 && cms <= hostMs + 400 ? Math.round(cms) : hostMs, stage = this.stageOf(s, t); let ok, raw = "";
         if (a.a === "skip"){ s.ans[id] = {raw: "", ms, ok: w === "both" && s.kind !== "year" ? [false, false] : [false], d: 99, stage, sk: 1}; return this.check(Gm); }
         if (a.a === "pick" && s.kind === "pick" && s.opts){ const v = s.opts[+a.v]; if (v == null) return; raw = v; const r = N(v) === N(valOf(w, cur)); ok = w === "both" ? [r, r] : [r]; }
@@ -636,8 +644,8 @@
         else if (a.a === "mark" && s.kind === "bingo"){ const cell = ((s.card || {})[id] || [])[+a.v]; if (!cell || cell.m) return; s.ans[id] = {raw: cell.a, ms, ok: [artistOk(cell.a, cur.artist)], i: +a.v, stage}; return this.check(Gm); }
         else if (a.a === "who" && s.kind === "whose" && id !== cur.own){ const v = (s.opts || [])[+a.v]; if (!v) return; s.ans[id] = {raw: api.name(v), ms, ok: [v === cur.own], stage}; return this.check(Gm); }
         else return;
-        s.ans[id] = {raw, ms, ok, stage}; if (c.mode === "fast" && ok.every(Boolean)) s.win = id; this.check(Gm); },
-      check(Gm){ const s = Gm.s; if (s.phase === "play" && (s.win || players(Gm).every(x => s.ans[x]))) this.reveal(Gm); },
+        s.ans[id] = {raw, ms, ok, stage}; if (c.mode === "fast" && ok.every(Boolean) && (!s.win || ms < s.ans[s.win].ms)){ if (!s.win) s.winT = now() + FAIR; s.win = id; } this.check(Gm); },
+      check(Gm){ const s = Gm.s; if (s.phase === "play" && ((s.win && now() >= s.winT) || players(Gm).every(x => s.ans[x]))) this.reveal(Gm); },
       reveal(Gm){ const s = Gm.s, c = s.cfg, w = c.what, up = c.clip === "up", gain = {}; s.phase = "rev"; s.rdy = {};
         const sp = x => STP[Math.min(STP.length - 1, (s.ans[x] || {}).stage || 0)], A = x => s.ans[x];
         if (s.kind === "year") Gm.ids.forEach(x => { const a = A(x); gain[x] = !a || a.d > 5 ? 0 : a.d === 0 ? 3 : a.d <= 2 ? 2 : 1; });
@@ -665,7 +673,7 @@
         sfx(Gm, s.bwin && s.bwin.length ? "cheer" : Object.values(gain).some(v => v > 0) ? "xp" : "wrong"); },
       tick(Gm, api){ const s = Gm.s;
         if (s.phase === "prep" && now() >= s.until){ this.go(Gm); return true; }
-        if (s.phase === "play" && now() >= s.until){ this.reveal(Gm); return true; }
+        if (s.phase === "play" && (now() >= s.until || (s.win && now() >= s.winT))){ this.reveal(Gm); return true; }
         /* someone's phone went away while the others had all tapped "Next" */
         if (s.phase === "rev" && this.allNx(Gm, api)){ this.next(Gm, api); return true; } },
       gone(Gm, id, api){ const s = Gm.s; s.out = s.out || {}; s.out[id] = 1;
@@ -747,8 +755,9 @@
               <div class="sg-act">${v.own ? "" : `<button class="btn sg-skip" data-skip><span>${K === "bingo" ? "🙅" : "🤷"}</span>${K === "bingo" ? T("Not on my card", "Nicht auf meiner Karte") : T("No idea", "Weiß nicht")}</button>`}<button class="btn sg-more" data-more hidden></button></div>
               <p class="pg-hint" data-st></p>${hostBar}</div>`;
             const q = body.querySelector(".sg-q"), lock = () => body.querySelectorAll(LOCK).forEach(x => { x.disabled = true; });
-            /* the time is taken on this phone: from the moment the clip started here to the tap (the network doesn't count) */
-            const send = a => { if (V.sent) return; V.sent = a.a; const t0 = V.st[0] ? V.st[0].at : Date.now(); act(Object.assign(a, {ms: Math.max(0, Math.round(Date.now() - t0))})); lock(); };
+            /* the time is taken on this phone: from the moment the sound really started here to the tap (Nathan: fair for
+               everyone – a phone that loads the clip a little later starts its clock later too; the network doesn't count) */
+            const send = a => { if (V.sent) return; V.sent = a.a; const t0 = SA.heardAt || (V.st[0] ? V.st[0].at : Date.now()); act(Object.assign(a, {ms: Math.max(0, Math.round(Date.now() - t0))})); lock(); };
             body.querySelectorAll("[data-op]").forEach(b => b.onclick = () => { if (V.sent) return; b.classList.add("go"); PG.vib(15); send({a: K === "whose" ? "who" : "pick", v: b.dataset.op}); });
             body.querySelectorAll("[data-sl]").forEach(b => b.onclick = () => { if (V.sent) return; b.classList.add("on"); PG.vib(15); send({a: "slot", v: b.dataset.sl}); });
             body.querySelectorAll("[data-bc]").forEach(b => b.onclick = () => { if (V.sent) return; b.classList.add("on"); PG.vib(15); send({a: "mark", v: b.dataset.bc}); });
@@ -762,6 +771,7 @@
             SA.plan(v.k, v.url, V.st, need);
             const bar = body.querySelector("[data-bar]"), cd = body.querySelector("[data-cd]"); clearInterval(V.tk);
             const run = () => { if (!bar.isConnected) return clearInterval(V.tk); const t = Date.now(), i = partNow(), cur = V.st[i] || {at: t, len: 1};
+              if (!hear.hidden && SA.playing) hear.hidden = true;
               bar.style.width = Math.max(0, Math.min(100, (t - cur.at) / (cur.len * 1000) * 100)) + "%";
               /* the quick 3-2-1, then the sound; answers are open from the first second on */
               const pre = V.st[0] ? V.st[0].at - t : 0; cd.textContent = pre > 0 ? String(Math.min(3, Math.ceil(pre / 500))) : ""; cd.classList.toggle("on", pre > 0); q.classList.toggle("wait", pre > 0);
