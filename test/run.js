@@ -1227,6 +1227,14 @@ const PARTS = {
         n75, songs: P.songs.map(x => x.title + " " + x.year + " " + x.g) }; });
     ok(jg.n >= 250 && jg.win[0] === 2005 && jg.win[1] === 2022 && jg.sand && !jg.old.length, "Jahrgang 2001: " + jg.n + " Songs aus 2005–2022, dazu Sandstorm & Co. (YouTube), nichts, was davor nur damals lief", JSON.stringify(jg).slice(0, 300));
     ok(jg.n75 >= 200 && jg.songs.length >= 2 && jg.songs.every(x => / jg$/.test(x) && /19(79|8\d|9[0-6])/.test(x) && !/Bohemian/.test(x)), "Jahrgang 1975: die Songs kommen aus 1979–1996, mit ihrem Jahr (" + jg.songs.join(", ") + ")", JSON.stringify(jg.songs));
+    /* Buzzer (Nathan: fair): whose right answer reaches the host first doesn't decide – whoever was faster on their own phone does */
+    const bz = await page.evaluate(async () => { const O = PG.online.song, now = Date.now(), cur = {title: "Song A", artist: "X", year: 2000, url: "", g: "pop"};
+      const Gm = {ids: ["h", "g"], host: "h", s: {phase: "play", cfg: {mode: "fast", what: "title", ans: "pick", clip: 10, rounds: 5}, kind: "pick", n: 1, cur, opts: ["Song A", "Song B", "Song C", "Song D"],
+        ans: {}, more: {}, rdy: {}, pts: {}, log: [], st: [{at: now - 3000, len: 10, from: 0}], t0: now - 3000, until: now + 20000, win: null}};
+      O.act(Gm, "h", {a: "pick", v: 0, ms: 2500}, null); const p1 = Gm.s.phase;
+      O.act(Gm, "g", {a: "pick", v: 0, ms: 1900}, null); const p2 = Gm.s.phase, w = Gm.s.win;
+      return {p1, p2, w, gain: Gm.s.gain}; });
+    ok(bz.p1 === "play" && bz.w === "g" && bz.p2 === "rev" && bz.gain.g === 3 && !bz.gain.h, "Blitzrunde: wer auf seinem Handy schneller war (1,9 s), holt den Song – auch wenn seine Antwort später ankommt", JSON.stringify(bz));
     await clean(page, "Song raten"); await page.context().close();
   },
 
@@ -1473,6 +1481,16 @@ const PARTS = {
     await a.waitForSelector(".sg-ans", {timeout: 6000}).catch(() => {}); await sleep(300); const yr = await txt(a, "#main");
     ok(/· (19|20)\d\d/.test(yr) && /1985/.test(yr) && /1950/.test(yr), "Auflösung mit Jahr und den Schätzungen beider", yr.slice(0, 200));
     await toLobby();
+    /* fair time (Nathan): Mila's phone starts the sound 1.8 s later than planned; her clock starts with her sound, not with the plan */
+    await b.evaluate(() => { const orig = HTMLMediaElement.prototype.play; HTMLMediaElement.prototype.play = function(){ if (this.muted || !window.__slow || !/fake/.test(this.src)) return orig.call(this);
+      return new Promise((res, rej) => setTimeout(() => orig.call(this).then(res, rej), window.__slow)); }; window.__slow = 1800; });
+    await go(); await b.waitForSelector('.sg-form input[data-in="y"]', {timeout: 12000}).catch(() => {});
+    await b.waitForFunction(() => PG.songSA.playing, null, {timeout: 9000}).catch(() => {}); const late = await b.evaluate(() => PG.songSA.heardAt ? Date.now() - PG.songSA.heardAt : -1); await sleep(1000);
+    await b.locator('.sg-form input[data-in="y"]').fill("1985"); await b.locator('.sg-form input[data-in="y"]').press("Enter");
+    await a.locator('.sg-form input[data-in="y"]').fill("1986").catch(() => {}); await a.locator('.sg-form input[data-in="y"]').press("Enter").catch(() => {});
+    await b.waitForSelector(".sg-ans", {timeout: 8000}).catch(() => {}); await sleep(300); const fr = await txt(b, ".sg-br.me"), fs = /(\d+),(\d) s/.exec(fr), fsec = fs ? +fs[1] + fs[2] / 10 : 99;
+    ok(late >= 0 && late < 600 && fsec >= .9 && fsec <= 1.9, `faire Zeit: Milas Ton kam 1,8 s später, ihre Zeit zählt ab ihrem Ton (${fsec} s statt fast 3 s)`, fr + " | late " + late);
+    await b.evaluate(() => { window.__slow = 0; }); await toLobby();
     /* Mila's app is closed and opened again (a new phone id): she gets her old place back, no grey ghost to remove by hand */
     await b.context().close(); await sleep(2500);
     b = await L.open(browser, "mila", {before: fakeAS}); await b.evaluate(c => { PG.st.myName = "Mila"; App.go("lobby", {join: c}); }, code); await sleep(3000);
