@@ -78,6 +78,11 @@ async function run(browser, model){
     await P("Briefkasten: Suche", "#bkq", {native: true});
     await page.locator("#bkbody .bk-li").first().tap(); await sleep(600); await page.tap("#bkfold"); await sleep(600); await P("Briefkasten: Neuer Ordner", "#bknfi");
     await page.evaluate(() => document.querySelectorAll(".dsheet").forEach(e => e.remove())); await fetch(L.BASE + "/__fake/admin?u=" + ID.tester + "&on=0"); });
+  await step("Tagesplaner", async () => { await L.stage("POST", "plan_profile", "", {user_id: ID.tester, enabled: true});
+    await page.evaluate(() => { document.querySelectorAll(".dsheet,.kc-sov,.kc-ov-full").forEach(e => e.remove()); document.documentElement.classList.remove("kc-sopen"); Plan.setOn(true); App.go("plan"); }); await page.waitForSelector("#plin"); await sleep(900);
+    await P("Tagesplaner: Was steht an", "#plin", {native: true});
+    await page.locator("#main [data-new]").first().tap(); await page.waitForSelector("#pltt"); await sleep(700); await P("Tagesplaner: Eintrag Was", "#pltt"); await P("Tagesplaner: Eintrag Notiz", "#plnote");
+    await page.evaluate(() => document.querySelectorAll(".dsheet").forEach(e => e.remove())); });
   await step("Einstellungen-Seite", async () => { await page.evaluate(() => App.go("settings")); await sleep(700); await P("Einstellungen: Name (Seite)", "#nm", {native: true}); });
   await step("Ziele einrichten", async () => { await page.evaluate(() => { document.querySelectorAll(".dsheet,.kc-sov,.kc-ov-full").forEach(e => e.remove()); document.documentElement.classList.remove("kc-sopen"); document.body.classList.remove("chatting"); App.go("home"); }); await sleep(900); await page.tap("#kcset"); await sleep(500); await page.tap(".dsheet [data-kcs-setup]"); await sleep(900);
     for (let i = 0; i < 6 && !(await page.locator(".kc-setup input:visible").count()); i++){ const b = page.locator(".kc-setup button.go:visible, .kc-setup [data-v]:visible").first(); if (!(await b.count())) break; await b.tap().catch(() => {}); await sleep(500); } const ids = await page.evaluate(() => [...document.querySelectorAll(".kc-setup input")].filter(x => x.offsetParent && !/checkbox|radio/.test(x.type)).map(x => "#" + x.id)); for (const s of ids.slice(0, 3)) await P("Ziele: " + s, s); });

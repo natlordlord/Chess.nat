@@ -2937,7 +2937,7 @@ h1.h-title{letter-spacing:-.02em}
 <script src="config.js"></script>
 <script src="platform.js"></script>
 <script>
-const CHESSNAT_BUILD = "1796757210";
+const CHESSNAT_BUILD = "1797778806";
 /* ===== Languages: English is built in; German comes as a dictionary (data/i18n_de.json).
    Every text the app shows is translated the moment it lands on the page: exact sentences by lookup,
    sentences with names or numbers in them by pattern ("{0} won" → "{0} hat gewonnen").
@@ -11869,6 +11869,7 @@ const ICONS = {
   bolt: '<path d="M13 2L4 14h7l-1 8 9-12h-7z"/>',
   pen: '<path d="M4 20h4L19.5 8.5a2.1 2.1 0 0 0-4-4L4 16z"/><path d="M13.5 6.5l4 4"/>',
   calendar: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/><path d="M8 15l2.5 2.5L16 13"/>',
+  plan: '<rect x="4" y="3" width="16" height="18" rx="3"/><path d="M8 8.5l1.5 1.5L12.5 7M8 15l1.5 1.5 3-3M15 9h2M15 15.5h2"/>',
   target: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.5"/>',
   book: '<path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M4 21V5M8 7h7M8 11h7"/>',
   bot: '<rect x="4" y="8" width="16" height="12" rx="3"/><path d="M12 4v4M9 13h.01M15 13h.01M9 17h6"/><circle cx="12" cy="3.5" r="1.2"/>',
@@ -11897,7 +11898,7 @@ const LOGO = `<svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="8"
 
 const NAV = [
   ["home", "Home", "home"], ["chess", "Chess", "knight"], ["journey", "Journey", "map"], ["learn", "Learn", "book"], ["theory", "Theory", "scroll"], ["puzzles", "Puzzles", "puzzle"], ["rush", "Puzzle Rush", "bolt"], ["battle", "Puzzle Battle", "swords"], ["daily", "Daily Puzzle", "calendar"],
-  ["train", "Train", "target"], ["endgames", "Endgames", "crown"], ["tipp", "Tipping", "ball"], ["brief", "Mailbox", "mail"], ["online", "Play Online", "globe"], ["bots", "Vs Bots", "bot"], ["blitz", "Blitz", "flame"], ["friends", "Friends", "heart"], ["chat", "Chat", "chat"], ["awards", "Trophies", "trophy"], ["shop", "Shop", "coin"], ["friend", "Vs a Friend", "users"], ["review", "Game Review", "review"], ["analysis", "Analysis", "board"], ["me", "Profile", "user"], ["stats", "Stats", "chart"],
+  ["train", "Train", "target"], ["endgames", "Endgames", "crown"], ["tipp", "Tipping", "ball"], ["plan", "Day planner", "plan"], ["brief", "Mailbox", "mail"], ["online", "Play Online", "globe"], ["bots", "Vs Bots", "bot"], ["blitz", "Blitz", "flame"], ["friends", "Friends", "heart"], ["chat", "Chat", "chat"], ["awards", "Trophies", "trophy"], ["shop", "Shop", "coin"], ["friend", "Vs a Friend", "users"], ["review", "Game Review", "review"], ["analysis", "Analysis", "board"], ["me", "Profile", "user"], ["stats", "Stats", "chart"],
 ];
 /* bottom of the rail, like chess.com: who you are, then a row of small icon buttons */
 function railAccount(){
@@ -11919,7 +11920,7 @@ function renderRail(){
   const rail = $("#rail"); if (!rail) return; const rk = rankOf(S.puzzle.r); const cur = App.route;
   const dailyOpen = !S.daily.done[todayKey()];
   rail.innerHTML = `<a class="brand" href="#home">${LOGO}<span>Chess<b>.nat</b></span></a>${typeof railMe === "function" ? railMe() : ""}
-    ${NAV.filter(x => x[0] !== "brief" || (window.Brief && Brief.on())).map(([k, t, ic]) => `<button class="nav ${cur === k || (k === "friend" && (cur === "local" || cur === "linkgame")) || (k === "bots" && cur === "trophies") || (k === "battle" && cur === "duel") ? "on" : ""}" data-r="${k}">${icon(ic)}<span>${t}</span>${k === "daily" && dailyOpen ? `<span class="badge">1</span>` : ""}</button>`).join("")}
+    ${NAV.filter(x => (x[0] !== "brief" || (window.Brief && Brief.on())) && (x[0] !== "plan" || (window.Plan && Plan.on()))).map(([k, t, ic]) => `<button class="nav ${cur === k || (k === "friend" && (cur === "local" || cur === "linkgame")) || (k === "bots" && cur === "trophies") || (k === "battle" && cur === "duel") ? "on" : ""}" data-r="${k}">${icon(ic)}<span>${t}</span>${k === "daily" && dailyOpen ? `<span class="badge">1</span>` : ""}</button>`).join("")}
     <button class="nav nav-fb" data-fbk data-notr>${icon("chat")}<span>${I18N.lang === "de" ? "Ideen & Feedback" : "Ideas & Feedback"}</span></button>
     <div class="grow"></div>
     ${railAccount()}`;
@@ -11936,8 +11937,10 @@ function renderTabs(){
   let t = $("#tabbar"); if (!t) return; let cur = TAB_OF[App.route] || "home"; const dailyOpen = !S.daily.done[todayKey()], kh = kcalHome();
   /* with accounts (website), Friends sits bottom right and "More" moves to the top bar */
   let tabs = Views.friends ? TABS.map(x => x[0] === "more" ? ["friends", "Friends", "users"] : x) : TABS;
+  /* Tagesplaner (Wunsch von Nat, 20.12.2026): where it is on, "Tag" takes that place; Briefe and Tippspiel are then under More */
+  if (window.Plan && Plan.on() && Views.plan){ tabs = tabs.map(x => x[0] === "tipp" ? ["plan", I18N.lang === "de" ? "Tag" : "Day", "plan"] : x); if (App.route === "tipp" || App.route === "brief") cur = ""; }
   /* Briefkasten (Wunsch von Nat): where it is on, it takes the Tippspiel's place; the Tippspiel is then under More */
-  if (window.Brief && Brief.on() && Views.brief){ tabs = tabs.map(x => x[0] === "tipp" ? ["brief", I18N.lang === "de" ? "Briefe" : "Mail", "mail"] : x); if (App.route === "tipp") cur = ""; }
+  else if (window.Brief && Brief.on() && Views.brief){ tabs = tabs.map(x => x[0] === "tipp" ? ["brief", I18N.lang === "de" ? "Briefe" : "Mail", "mail"] : x); if (App.route === "tipp") cur = ""; }
   if (kh){ tabs = tabs.map(x => x[0] === "puzzles" ? ["chess", I18N.lang === "de" ? "Schach" : "Chess", "knight"] : x); if (cur === "puzzles" || ["chess", "journey", "jlevel"].includes(App.route)) cur = "chess"; if (App.route === "kcal") cur = "home"; }
   const fb = Views.friends && typeof friendsPending === "function" ? friendsPending() + (typeof Chat !== "undefined" ? Chat.total() : 0) : 0, fo = Views.friends && typeof friendsOnline === "function" ? friendsOnline() : 0;
   t.innerHTML = tabs.map(([k, n, ic]) => `<button class="${cur === k ? "on" : ""}" data-t="${k}">${icon(ic, 24)}<span>${n}</span>${(k === "puzzles" || k === "chess") && dailyOpen ? `<i class="dot"></i>` : ""}${k === "friends" ? (fb ? `<i class="tbadge">${fb}</i>` : fo ? `<i class="dot on"></i>` : "") : ""}</button>`).join("");
@@ -12002,7 +12005,7 @@ const Feedback = {
     load(); } };
 function openSheet(){
   const sh = $("#sheet"); const rk = rankOf(S.puzzle.r);
-  const items = [["__feedback", I18N.lang === "de" ? "Ideen & Feedback" : "Ideas & Feedback", "chat"], ...(window.ChessInstall && ChessInstall.can() ? [["__install", "Get the app", "download"]] : []), ...(typeof News !== "undefined" && News.admin ? [["news", "News senden", "bell"]] : []), ...(typeof Kcal !== "undefined" && Kcal.on() ? [["kcal", "Kalorien", "flame"]] : []), ...(window.Brief && Brief.on() ? [["tipp", I18N.lang === "de" ? "Tippspiel" : "Tipping", "ball"]] : []), ["learn", "Learn", "book"], ["journey", "Journey", "map"], ["theory", "Theory", "scroll"], ["blitz", "Blitz & Battle", "flame"], ["shop", "Shop & Battle Pass", "coin"], ["awards", "Trophies", "trophy"], ["me", "Profile", "user"], ["endgames", "Endgames", "crown"], ["rush", "Puzzle Rush", "bolt"], ["battle", "Puzzle Battle", "swords"], ["daily", "Daily Puzzle", "calendar"], ["train", "Train", "target"], ["friend", "Play a Friend", "users"], ["review", "Game Review", "review"], ["analysis", "Analysis", "board"], ["stats", "Stats", "chart"], ["coords", "Coordinates", "board"], ["settings", "Settings", "gear"], ["account", "Account", "users"]];
+  const items = [["__feedback", I18N.lang === "de" ? "Ideen & Feedback" : "Ideas & Feedback", "chat"], ...(window.ChessInstall && ChessInstall.can() ? [["__install", "Get the app", "download"]] : []), ...(typeof News !== "undefined" && News.admin ? [["news", "News senden", "bell"]] : []), ...(typeof Kcal !== "undefined" && Kcal.on() ? [["kcal", "Kalorien", "flame"]] : []), ...(window.Plan && Plan.on() && window.Brief && Brief.on() ? [["brief", I18N.lang === "de" ? "Briefe" : "Mail", "mail"]] : []), ...((window.Brief && Brief.on()) || (window.Plan && Plan.on()) ? [["tipp", I18N.lang === "de" ? "Tippspiel" : "Tipping", "ball"]] : []), ["learn", "Learn", "book"], ["journey", "Journey", "map"], ["theory", "Theory", "scroll"], ["blitz", "Blitz & Battle", "flame"], ["shop", "Shop & Battle Pass", "coin"], ["awards", "Trophies", "trophy"], ["me", "Profile", "user"], ["endgames", "Endgames", "crown"], ["rush", "Puzzle Rush", "bolt"], ["battle", "Puzzle Battle", "swords"], ["daily", "Daily Puzzle", "calendar"], ["train", "Train", "target"], ["friend", "Play a Friend", "users"], ["review", "Game Review", "review"], ["analysis", "Analysis", "board"], ["stats", "Stats", "chart"], ["coords", "Coordinates", "board"], ["settings", "Settings", "gear"], ["account", "Account", "users"]];
   sh.innerHTML = `<div class="panelx" role="dialog" aria-label="More"><div class="grab"></div><button class="rk" data-s="me">${emblem(rk, 36)}<span style="text-align:left"><div style="font-weight:900">${esc(rk.label)}</div><div class="muted" style="font-size:12px">${S.puzzle.r} puzzle rating · ${Cloud.status === "on" ? "synced to your account" : "saved on this device"}</div></span></button>${items.map(([k, n, ic]) => `<button data-s="${k}">${icon(ic, 26)}<span>${n}</span></button>`).join("")}</div>`;
   sh.hidden = false; sh.classList.remove("closing"); const px = $(".panelx", sh); px.style.transform = ""; px.classList.add("opening"); setTimeout(() => px.classList.remove("opening"), 300);
   const close = () => { if (sh.hidden || sh.classList.contains("closing")) return; sh.classList.add("closing"); px.style.transform = ""; setTimeout(() => { sh.hidden = true; sh.classList.remove("closing"); }, 220); };
@@ -12193,6 +12196,7 @@ Views.settings = {
       <div class="unit"><h3>Profile</h3><label class="muted" style="display:block;margin-top:8px">Display name <input type="text" id="nm" value="${esc(S.name && S.name !== "You" ? S.name : "")}" placeholder="Your name" maxlength="24" style="margin-left:8px"></label></div>
       <div class="unit" id="notifSet"></div>
       <div class="unit" id="kcalSet"></div>
+      <div class="unit" id="planSet" hidden></div>
       <div class="unit"><h3>Board</h3>${chk("coords", "Show coordinates")}${chk("legal", "Show legal moves")}${chk("openings", "Show opening names (bot games, analysis, review)")}${chk("anim", "Animate pieces")}
         <div class="row" style="margin-top:6px">${["green","brown","blue","slate"].map(b => `<button class="btn sm ${st.board === b ? "go" : ""}" data-b="${b}">${b[0].toUpperCase() + b.slice(1)}</button>`).join("")}</div></div>
       <div class="unit"><h3>Sound and voice</h3>${chk("sound", "Move sounds")}${chk("haptics", "Vibration")}${chk("voice", "Coach voice in lessons (English)")}<div class="row" style="margin:4px 0 8px"><span class="muted">Speed</span>${[[.9,"Slow"],[1,"Normal"],[1.15,"Fast"]].map(([v, t]) => `<button class="btn sm ${(st.voiceRate || 1) === v ? "go" : ""}" data-vr="${v}">${t}</button>`).join("")}</div><button class="btn sm" id="tv">Test voice</button></div>
@@ -12205,6 +12209,7 @@ Views.settings = {
     $$("[data-s]", main).forEach(c => c.onchange = () => { st[c.dataset.s] = c.checked; save(); if (c.dataset.s === "sound" && c.checked) Sound.play("Move"); if (c.dataset.s === "haptics" && c.checked) Haptic.go([20, 40, 20]); });
     $$("[data-b]", main).forEach(b => b.onclick = () => { st.board = b.dataset.b; document.body.dataset.board = st.board; save(); this.mount(main); });
     { const ks = $("#kcalSet"); if (typeof window.kcalSettings === "function") window.kcalSettings(ks); else ks.hidden = true; }
+    if (typeof window.planSettings === "function") window.planSettings($("#planSet"));
     if (typeof PushPrefs !== "undefined") PushPrefs.render($("#notifSet"));
     $("#nm").onchange = e => { S.name = e.target.value.trim().slice(0, 24) || "You"; save(); renderRail(); };
     $$("[data-vr]", main).forEach(b => b.onclick = () => { st.voiceRate = +b.dataset.vr; save(); this.mount(main); Voice.say("Hi! I'm your chess coach. Let's get you to sixteen hundred."); });
@@ -14704,6 +14709,7 @@ const PushPrefs = {
         sub: L("Erinnerung, bevor ein Spiel losgeht", "Reminder before a match starts"), subs: [
         ["tipp.bl", "Bundesliga"], ["tipp.pokal", "DFB-Pokal"], ["tipp.cl", "Champions League"], ["tipp.nt", L("Nationalmannschaft", "National team")],
         ["tipp.fight", L("UFC, Boxen, Kampfsport", "UFC, boxing, fighting")], ["tipp.hb", "Handball"], ["tipp.chess", L("Schach", "Chess")], ["tipp.lol", "League of Legends"], ["tipp.other", L("Sonstiges", "Other")]]},
+      ...(window.Plan && Plan.on() ? [{h: L("Tagesplaner", "Day planner"), items: [["plan", L("Erinnerungen und dein Tag", "Reminders and your day"), L("Erinnerungen auf die Minute, morgens dein Tag, abends wenn die Flamme sonst ausgeht", "Reminders on the minute, your day in the morning, in the evening when your flame would go out")]]}] : []),
       ...(window.Brief && Brief.on() ? [{h: L("Briefkasten", "Mailbox"), items: [["brief", L("Fristen und Briefe", "Deadlines and letters"), L("Wenn ein Brief gelesen ist, 7 und 2 Tage vor einer Frist, am Tag selbst, und wenn dir jemand einen Brief gibt", "When a letter has been read, 7 and 2 days before a deadline, on the day, and when someone hands you a letter")]]}] : []),
       {h: L("Haushalt", "Household"), items: [
         ["home", L("Haushalt", "Household"), L("Wer dran ist, was noch offen ist, Danke", "Whose turn it is, what's still open, thanks")]]}];
@@ -14747,7 +14753,7 @@ const PushPrefs = {
 
 /* a tap on a notification opens the right screen */
 if ("serviceWorker" in navigator) navigator.serviceWorker.addEventListener("message", e => { const u = e.data && e.data.nav; if (!u) return; try { const h = new URL(u, location.origin).hash.slice(1); routeHash(h); } catch(x) {} });
-function routeHash(h){ if (!h) return; if (h.startsWith("brief-") && Views.brief){ App.go("brief", {id: h.slice(6)}); return; } if (h.startsWith("promo-") && typeof Promo !== "undefined"){ Promo.open(h.slice(6)); return; } if (h.startsWith("g-") && Views.friend){ if (App.route !== "friend") App.go("friend", {join: h.slice(2)}); return; } if (h.startsWith("chat-")) App.go("chat", {id: h.slice(5)}); else if (Views[h]) App.go(h); }
+function routeHash(h){ if (!h) return; if (h.startsWith("brief-") && Views.brief){ App.go("brief", {id: h.slice(6)}); return; } if (h.startsWith("plan-") && Views.plan){ App.go("plan", {id: h.slice(5)}); return; } if (h.startsWith("promo-") && typeof Promo !== "undefined"){ Promo.open(h.slice(6)); return; } if (h.startsWith("g-") && Views.friend){ if (App.route !== "friend") App.go("friend", {join: h.slice(2)}); return; } if (h.startsWith("chat-")) App.go("chat", {id: h.slice(5)}); else if (Views[h]) App.go(h); }
 window.addEventListener("hashchange", () => { const h = location.hash.slice(1); if (h.startsWith("chat-") && App.route !== "chat") routeHash(h); });
 setTimeout(() => Push.auto(), 1500);
 /* back from the phone's settings with notifications allowed: subscribe right away and say so */
@@ -15461,6 +15467,7 @@ const Ranks = {
 <script src="data/foods.js?v=4"></script>
 <script src="games/kcal.js?v=199"></script>
 <script src="games/brief.js?v=3"></script>
+<script src="games/plan.js?v=1"></script>
 <script src="invite.js?v=6"></script>
 <script>boot();</script>
 </body>

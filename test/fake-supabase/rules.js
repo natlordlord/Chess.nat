@@ -11,6 +11,10 @@ const addDays = (s, n) => { const d = new Date(s + "T12:00:00"); d.setDate(d.get
 
 /* CHECK constraints: [constraint name, row => ok] */
 const CHECKS = {
+  plan_items: [["plan_items_kind_check", r => oneOf(r.kind, ["task", "goal", "habit", "event"])], ["plan_items_title_check", r => String(r.title || "").trim().length >= 1 && len(r.title) <= 120], ["plan_items_note_check", r => maxLen(r.note, 2000)],
+    ["plan_items_icon_check", r => maxLen(r.icon, 24)], ["plan_items_every_days_check", r => r.every_days == null || (r.every_days >= 1 && r.every_days <= 365)], ["plan_items_prio_check", r => r.prio >= 0 && r.prio <= 2],
+    ["plan_items_source_check", r => oneOf(r.source, ["app", "voice", "claude", "mail", "brief"])], ["plan_items_src_ref_check", r => maxLen(r.src_ref, 200)], ["plan_items_check", r => r.end_day == null || r.start_day == null || r.end_day >= r.start_day]],
+  plan_profile: [["plan_profile_name_check", r => maxLen(r.name, 30)]], plan_log: [["plan_log_title_check", r => maxLen(r.title, 120)]],
   chess_duels: [["chess_duels_check", r => r.white !== r.black], ["chess_duels_id_check", r => maxLen(r.id, 40)], ["chess_duels_reason_check", r => maxLen(r.reason, 40)], ["chess_duels_result_check", r => oneOf(r.result, ["1-0", "0-1", "1/2-1/2"])]],
   chess_events: [["chess_events_device_check", r => maxLen(r.device, 12)], ["chess_events_kind_check", r => maxLen(r.kind, 24)], ["chess_events_name_check", r => maxLen(r.name, 64)]],
   chess_feedback: [["chess_feedback_body_check", r => len(r.body) >= 1 && len(r.body) <= 2000], ["chess_feedback_img_check", r => maxLen(r.img, 400000)], ["chess_feedback_info_check", r => maxLen(r.info, 300)], ["chess_feedback_name_check", r => maxLen(r.name, 60)]],
@@ -71,7 +75,7 @@ module.exports = db => {
   const POLICIES = {
     chess_promos: {select: (r, u) => !!u}, chess_promo_cheers: {select: (r, u) => !!u},
     kcal_portions: {select: (r, u) => r.user_id === u || r.shared, insert: (r, u) => r.user_id === u, update: (r, u) => r.user_id === u, delete: (r, u) => r.user_id === u},
-    kv: own("user_id"), chess_push: own("user_id"), chess_notify: own("user_id"),
+    kv: own("user_id"), chess_push: own("user_id"), chess_notify: own("user_id"), plan_profile: own("user_id"), plan_items: own("user_id"), plan_log: own("user_id"),
     mail_access: {select: (r, u) => r.user_id === u || isAdmin(u)}, mail_folders: own("user_id"),
     mail_letters: {select: (r, u) => r.user_id === u, insert: (r, u) => r.user_id === u && r.scanned_by === u && mailAllowed(u), update: {using: (r, u) => r.user_id === u, check: (r, u) => r.user_id === u}, delete: (r, u) => r.user_id === u}, kcal_body: own("user_id"), kcal_weights: own("user_id"),
     chess_players: {select: T, insert: (r, u) => r.id === u, update: {using: (r, u) => r.id === u, check: (r, u) => r.id === u}},
