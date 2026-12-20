@@ -1791,6 +1791,86 @@ const PARTS = {
     await clean(page, "Brief-Kachel"); await page.context().close();
   },
 
+  /* ---------- Tagesplaner (Wunsch von Nat): Tab „Tag“ statt Briefe, einsprechen → Einträge, Routinen mit „Heute mal dran“, Ziele mit Schritten,
+     Zeitleiste mit Zeiträumen, Flamme, Erinnerung in der offenen App, nur die eigenen Einträge ---------- */
+  async plan(browser){
+    const hear = () => { class SR { start(){ SR.cur = this; } stop(){ setTimeout(() => this.onend && this.onend(), 20); } abort(){ this.stop(); } }
+      window.SpeechRecognition = window.webkitSpeechRecognition = SR; window.__hear = t => { const r = SR.cur; if (r && r.onresult) r.onresult({resultIndex: 0, results: Object.assign([Object.assign([{transcript: t, confidence: .9}], {isFinal: true})], {length: 1})}); }; };
+    const page = await L.open(browser, "tester", {route: "#settings", before: hear}); await sleep(1800);
+    const items = q => L.table("plan_items", "user_id=eq." + ID.tester + (q || "")), log = () => L.table("plan_log", "user_id=eq." + ID.tester);
+    ok(!(await has(page, '#tabbar [data-t="plan"]')), "ohne Einschalten: kein Tab „Tag“");
+    await page.waitForSelector("#planSet #plon", {timeout: 8000}).catch(() => {}); await page.locator("#planSet #plon").check(); await sleep(900);
+    const pr = (await L.table("plan_profile", "user_id=eq." + ID.tester))[0] || {}; ok(pr.enabled === true, "Einstellungen → Tagesplaner an: gespeichert", JSON.stringify(pr));
+    ok(await has(page, '#tabbar [data-t="plan"]') && !(await has(page, '#tabbar [data-t="brief"]')), "unten der Tab „Tag“ (statt Briefe/Tippspiel)", await txt(page, "#tabbar"));
+    await page.locator("#planSet #plnm").fill("Nathan"); await page.locator("#planSet #plnm").press("Enter"); await page.locator("#planSet #plnm").blur(); await sleep(700);
+    ok(((await L.table("plan_profile", "user_id=eq." + ID.tester))[0] || {}).name === "Nathan", "Name für die Ansprache gespeichert");
+    await page.tap('#tabbar [data-t="plan"]'); await page.waitForSelector("#plin", {timeout: 8000}); await sleep(800);
+    ok(/Nathan/.test(await txt(page, ".pl-hi")), "oben: Ansprache mit Namen", await txt(page, ".pl-hi"));
+    await page.fill("#plin", "Erinnere mich heute um 23:59 an Zahnarzt anrufen und jeden Sonntag Klo putzen"); await page.press("#plin", "Enter");
+    for (let i = 0; i < 40 && (await items()).length < 2; i++) await sleep(200); await sleep(300); let I = await items();
+    const za = I.find(x => x.title === "Zahnarzt anrufen"), kl = I.find(x => x.title === "Klo putzen");
+    const hmOf = await page.evaluate(t => { const d = new Date(t); return d.getHours() + ":" + d.getMinutes(); }, za && za.remind_at);
+    ok(za && za.kind === "task" && hmOf === "23:59" && za.source === "voice", "Getippt: Aufgabe mit Erinnerung um 23:59", JSON.stringify(za));
+    ok(kl && kl.kind === "habit" && kl.every_days === 7, "und eine Routine „Klo putzen“ jede Woche", JSON.stringify(kl));
+    ok(/Steht drin/.test(await txt(page, "#plmsg")) && /Zahnarzt/.test(await txt(page, "#plmsg")), "Antwort oben mit den neuen Einträgen", await txt(page, "#plmsg")); await page.shot("plan-eingetragen");
+    /* sprechen */
+    await page.tap("#plmic"); await sleep(300); await page.evaluate(() => window.__hear("Ich hab Urlaub")); await sleep(200); await page.tap("#plmic");
+    for (let i = 0; i < 40 && !(await items()).some(x => x.kind === "event"); i++) await sleep(200); I = await items(); const ur = I.find(x => x.kind === "event");
+    ok(ur && ur.title === "Urlaub" && ur.end_day > ur.start_day, "Gesprochen „Ich hab Urlaub“ → Zeitraum", JSON.stringify(ur));
+    await page.locator('[data-pv="heute"]').tap(); await sleep(400);
+    ok(/Heute mal dran/i.test(await txt(page, ".pl-card.nudge")) && /Klo putzen/.test(await txt(page, ".pl-card.nudge")), "„Heute mal dran: Klo putzen“", await txt(page, "#plb"));
+    ok(/Urlaub/.test(await txt(page, ".pl-ev")), "oben der laufende Zeitraum (Urlaub, noch N Tage)", await txt(page, ".pl-ev")); await page.shot("plan-heute");
+    await page.locator(".pl-card.nudge [data-hab]").first().tap(); await sleep(1200);
+    const kl2 = (await items("&title=eq.Klo putzen"))[0], lg = await log();
+    ok(kl2.last_done && kl2.streak === 1 && lg.length === 1 && lg[0].kind === "habit", "Routine erledigt: zuletzt heute, Serie 1, im Protokoll", JSON.stringify([kl2.last_done, kl2.streak, lg.length]));
+    ok((await txt(page, "[data-flame]")) === "1", "Flamme: 1 Tag", await txt(page, "[data-flame]"));
+    await page.locator('.pl-row [data-tick="' + za.id + '"]').first().tap(); await sleep(1100);
+    ok(!!(await items("&id=eq." + za.id))[0].done_at && (await log()).length === 2, "Aufgabe abgehakt: erledigt und im Protokoll");
+    ok(/Geschafft heute/.test(await txt(page, "#plb")), "unten „Geschafft heute“");
+    /* rückgängig */
+    await page.locator('.pl-row [data-tick="' + za.id + '"]').first().tap(); await sleep(1000);
+    ok(!(await items("&id=eq." + za.id))[0].done_at && (await log()).length === 1, "nochmal tippen: wieder offen, aus dem Protokoll raus");
+    /* Ziel mit Schritten */
+    await page.fill("#plin", "Ich muss einen neuen Job finden"); await page.press("#plin", "Enter");
+    for (let i = 0; i < 40 && !(await items()).some(x => x.kind === "goal"); i++) await sleep(200); await sleep(400);
+    ok(await page.evaluate(() => Plan.view === "ziele") && /Neuen Job finden/.test(await txt(page, ".pl-goal")), "ein Ziel: die Seite springt zu den Zielen", await txt(page, "#plb"));
+    await page.locator("[data-steps]").first().tap(); await page.waitForSelector("#plsgok", {timeout: 8000}).catch(() => {}); await page.shot("plan-schritte");
+    await page.tap("#plsgok"); await sleep(1200); const goal = (await items("&kind=eq.goal"))[0], st = (await items()).filter(x => x.goal_id === goal.id);
+    ok(st.length === 3, "Schritte vorschlagen → 3 Schritte zum Ziel", JSON.stringify(st.map(x => x.title)));
+    await page.locator('.pl-goal [data-tick="' + st[0].id + '"]').first().tap(); await sleep(1200);
+    ok((await log()).some(l => l.goal_id === goal.id), "Schritt abgehakt: Zwischenerfolg beim Ziel");
+    ok(/1 Zwischenerfolg/.test(await txt(page, ".pl-goal")) && /1 von 3/.test(await txt(page, ".pl-goal")), "Ziel zeigt 1 von 3 Schritten und den Zwischenerfolg", await txt(page, ".pl-goal"));
+    await page.fill("#plin", "Lebenslauf aktualisieren"); await page.press("#plin", "Enter"); for (let i = 0; i < 40 && !(await items()).some(x => x.title === "Lebenslauf aktualisieren"); i++) await sleep(200);
+    ok(((await items("&title=eq.Lebenslauf aktualisieren"))[0] || {}).goal_id === goal.id, "die KI ordnet eine Aufgabe dem vorhandenen Ziel zu");
+    /* Plan meinen Tag */
+    await page.locator('[data-pv="heute"]').tap(); await sleep(400); await page.tap("#plday"); await page.waitForSelector(".pl-card.plan", {timeout: 8000}).catch(() => {});
+    ok(/Hey Nathan/.test(await txt(page, ".pl-card.plan")) && await page.locator(".pl-card.plan .pl-pick").count() >= 1, "Plan meinen Tag: Satz und was heute dran ist", await txt(page, ".pl-card.plan")); await page.shot("plan-tag");
+    /* Routinen: Schnell dazu */
+    await page.locator('[data-pv="routinen"]').tap(); await sleep(400); await page.locator('[data-pre="Duschen"]').tap(); await sleep(900);
+    ok(((await items("&title=eq.Duschen"))[0] || {}).every_days === 1, "Routine „Duschen“ mit einem Tipp: täglich"); await page.shot("plan-routinen");
+    /* Zeitleiste */
+    await page.locator('[data-pv="zeit"]').tap(); await sleep(400); const zt = await txt(page, "#plb");
+    ok(/Zeiträume/.test(zt) && /Urlaub/.test(zt) && /noch \d+ Tage/.test(zt) && /Heute/.test(zt), "Zeitleiste: Zeiträume und Tag für Tag", zt.slice(0, 200)); await page.shot("plan-zeitleiste");
+    /* bearbeiten */
+    await page.locator('[data-pv="heute"]').tap(); await sleep(300); await page.locator('#plb [data-it="' + za.id + '"]').first().tap(); await page.waitForSelector("#pltt", {timeout: 5000});
+    await page.fill("#pltt", "Zahnarzt anrufen wegen Termin"); await page.locator("#pled button[type=submit]").tap(); await sleep(900);
+    ok((await items("&id=eq." + za.id))[0].title === "Zahnarzt anrufen wegen Termin", "Eintrag bearbeiten und speichern");
+    /* Erinnerung in der offenen App */
+    await page.evaluate(() => Plan.save({kind: "task", title: "Pizza aus dem Ofen", remind_at: new Date(Date.now() + 1500).toISOString(), day: Plan._t.ymd(new Date())}));
+    await page.waitForSelector(".pl-note-top", {timeout: 6000}).catch(() => {}); ok(/Pizza aus dem Ofen/.test(await txt(page, ".pl-note-top")), "Erinnerung kommt auf die Sekunde oben in der App", await txt(page, ".pl-note-top"));
+    for (let i = 0; i < 20 && !((await items("&title=eq.Pizza aus dem Ofen"))[0] || {}).reminded_at; i++) await sleep(150);
+    ok(!!((await items("&title=eq.Pizza aus dem Ofen"))[0] || {}).reminded_at, "und ist danach als erinnert markiert (kein doppelter Push)");
+    /* Mehr: Tippspiel bleibt erreichbar */
+    await page.tap('#tabbar [data-t="friends"], #tabbar [data-t="more"]').catch(() => {}); await page.evaluate(() => openSheet()); await sleep(400);
+    ok(/Tippspiel|Tipping/.test(await txt(page, "#sheet")), "Tippspiel liegt unter „Mehr“", (await txt(page, "#sheet")).slice(0, 200));
+    await clean(page, "Tagesplaner"); await page.context().close();
+    /* nur die eigenen */
+    const m = await L.open(browser, "mila"); await sleep(1500);
+    const seen = await m.evaluate(async () => { const r = await ChessSite.sb.from("plan_items").select("id"); return (r.data || []).length; });
+    ok(seen === 0, "Mila sieht keinen einzigen Eintrag von Nathan", seen); ok(!(await has(m, '#tabbar [data-t="plan"]')), "bei Mila ändert sich unten nichts");
+    await clean(m, "Tagesplaner Mila"); await m.context().close();
+  },
+
   /* ---------- Benachrichtigungen einstellen (Wunsch von Nat): ankreuzen, gilt für alle Geräte, Pflicht-Arten nicht abschaltbar ---------- */
   async benachrichtigung(browser){
     const page = await L.open(browser, "tester", {route: "#settings"}); await sleep(1200);

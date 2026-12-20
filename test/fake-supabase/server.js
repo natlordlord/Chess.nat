@@ -113,6 +113,17 @@ function ai(req){
   const kind = req.response_format.json_schema.name, c0 = req.messages[1].content, photo = Array.isArray(c0) && c0.some(x => x && x.type === "image_url");
   const user = Array.isArray(c0) ? c0.filter(x => x && x.type === "text").map(x => x.text).join("\n") : c0, said = (/Gesagt: „([\s\S]*)“/.exec(user) || [0, user])[1];
   const it = (name, amount, kcal, carbs, protein, fat) => ({name, amount, grams: 0, brand: "none", product: "none", ref: "", state: "", kcal, carbs, protein, fat, fiber: 2, sugar: Math.round(carbs * .3), satfat: Math.round(fat * .4), quality: kcal > 300 ? 2 : 4});
+  /* Tagesplaner (api/plan.js): what was said becomes entries; the day picks the first open things; a goal gets three steps */
+  if (kind === "plan_parse"){ const now = (/(\d{4}-\d{2}-\d{2}), (\d{2}:\d{2})/.exec(user) || []), day = now[1] || "", out = [], E = {kind: "task", title: "", note: "", icon: "check", day: "", at: "", due: "", start_day: "", end_day: "", remind: "", every_days: 0, goal: "", prio: 0};
+    const goals = ((/VORHANDENE ZIELE: (.*)/.exec(user) || [])[1] || "").split("; ");
+    if (/zahnarzt/i.test(said)){ const t = (/um (\d{1,2})[:.](\d{2})/.exec(said) || []); out.push(Object.assign({}, E, {title: "Zahnarzt anrufen", icon: "phone", day, remind: t[1] ? day + "T" + t[1].padStart(2, "0") + ":" + t[2] : ""})); }
+    if (/klo/i.test(said)) out.push(Object.assign({}, E, {kind: "habit", title: "Klo putzen", icon: "bath", every_days: 7}));
+    if (/urlaub/i.test(said)){ const e = new Date(day + "T12:00:00Z"); e.setUTCDate(e.getUTCDate() + 14); out.push(Object.assign({}, E, {kind: "event", title: "Urlaub", icon: "plane", start_day: day, end_day: e.toISOString().slice(0, 10)})); }
+    if (/job finden/i.test(said)) out.push(Object.assign({}, E, {kind: "goal", title: "Neuen Job finden", icon: "job"}));
+    if (/lebenslauf/i.test(said)) out.push(Object.assign({}, E, {title: "Lebenslauf aktualisieren", icon: "doc", day, goal: goals.find(g => /job/i.test(g)) || ""}));
+    return {items: out, say: out.length ? "Steht drin." : "Hab ich nicht verstanden."}; }
+  if (kind === "plan_day"){ const ids = [...user.matchAll(/"id":"([0-9a-f-]{36})"/g)].map(m => m[1]).slice(0, 3); return {say: "Hey Nathan, heute drei Dinge, dann ist gut.", picks: ids.map(id => ({id, why: "Ist heute dran."})), add: []}; }
+  if (kind === "plan_steps") return {say: "Klein anfangen, dann läuft es.", steps: [{title: "Fünf passende Stellen raussuchen", note: "", day: "", icon: "job"}, {title: "Anschreiben-Vorlage schreiben", note: "", day: "", icon: "doc"}, {title: "Erste Bewerbung abschicken", note: "", day: "", icon: "mail"}]};
   /* the search by meaning without an embedding model: the language model names the entries that share a piece of a word with the search */
   if (kind === "find"){ global.__findLLM = (global.__findLLM || 0) + 1; const q = (/Gesucht: „(.*)“/.exec(user) || [])[1] || "", n = t => t.toLowerCase().replace(/y?og?h?urt/g, "joghurt").replace(/[^a-zäöüß]/g, "");
     const parts = []; for (let i = 0; i + 5 <= n(q).length; i++) parts.push(n(q).slice(i, i + 5));
@@ -283,6 +294,7 @@ const server = http.createServer((req, res) => {
       if (p.startsWith("/storage/v1/") || p.startsWith("/functions/v1/")) return send(200, {});
       if (p === "/api/kcal") return await vercel("kcal.js", req, res, q, raw);
       if (p === "/api/brief") return await vercel("brief.js", req, res, q, raw);
+      if (p === "/api/plan") return await vercel("plan.js", req, res, q, raw);
       if (p === "/api/food") return await vercel("food.js", req, res, q, raw);
       if (p === "/api/foods") return await vercel("foods.js", req, res, q, raw);
       if (p === "/api/spotify") return await vercel("spotify.js", req, res, q, raw);

@@ -22,6 +22,9 @@
     },
     "api/brief.js": {
       "maxDuration": 300
+    },
+    "api/plan.js": {
+      "maxDuration": 60
     }
   },
   "headers": [

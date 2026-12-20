@@ -60,6 +60,9 @@ tipp_picks|id|id:int8:!:@identity ; user_id:uuid:?: ; bot:text:?: ; event_id:tex
 kcal_portions|key,user_id|key:text:!: ; user_id:uuid:!:@uid ; g:numeric:!: ; shared:bool:!:false ; author:text:?: ; created_at:timestamptz:!:@now
 chess_promos|id|id:int8:!:@identity ; user_id:uuid:!: ; kind:text:!: ; tier:text:!: ; from_tier:text:?: ; rating:int4:?: ; created_at:timestamptz:!:@now
 chess_promo_cheers|promo_id,user_id|promo_id:int8:!: ; user_id:uuid:!: ; owner:uuid:!: ; created_at:timestamptz:!:@now
+plan_profile|user_id|user_id:uuid:!:@uid ; enabled:bool:!:false ; name:text:?: ; morning:time:!:'09:00:00' ; morning_on:bool:!:true ; evening_on:bool:!:true ; last_morning:date:?: ; last_evening:date:?: ; created_at:timestamptz:!:@now ; updated_at:timestamptz:!:@now
+plan_items|id|id:uuid:!:@uuid ; user_id:uuid:!:@uid ; kind:text:!:'task' ; title:text:!: ; note:text:?: ; icon:text:!:'check' ; goal_id:uuid:?: ; day:date:?: ; at:time:?: ; due:date:?: ; start_day:date:?: ; end_day:date:?: ; remind_at:timestamptz:?: ; reminded_at:timestamptz:?: ; every_days:int4:?: ; last_done:date:?: ; prev_done:date:?: ; streak:int4:!:0 ; best:int4:!:0 ; prio:int4:!:0 ; done_at:timestamptz:?: ; source:text:!:'app' ; src_ref:text:?: ; created_at:timestamptz:!:@now ; updated_at:timestamptz:!:@now
+plan_log|id|id:int8:!:@identity ; user_id:uuid:!:@uid ; item_id:uuid:?: ; goal_id:uuid:?: ; title:text:!: ; kind:text:!: ; day:date:!: ; at:timestamptz:!:@now
 tipp_tips|id|id:int8:!:@identity ; user_id:uuid:?: ; bot:text:?: ; event_id:text:!: ; market:text:!: ; pick:text:!: ; label:text:?: ; stake:int4:!: ; odds:numeric:!: ; status:text:!:'open' ; payout:int4:!:0 ; claimed:bool:!:false ; created_at:timestamptz:!:@now ; settled_at:timestamptz:?:
 `;
 
