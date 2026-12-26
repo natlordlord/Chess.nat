@@ -26,6 +26,21 @@ const toast = page => page.evaluate(() => [...document.querySelectorAll(".toast"
 const meals = (who, q = "") => L.table("kcal_meals", "user_id=eq." + ID[who] + "&order=created_at.desc" + q);
 
 const PARTS = {
+  /* ---------- invite link: straight to "create an account", no film in the way (Nat, 26.12.2026) ---------- */
+  async einladung(browser){
+    for (const [route, what] of [["?ref=tester&film=1#invite", "alter Einladungslink"], ["?ref=tester", "neuer Einladungslink"]]){
+      const page = await L.open(browser, null, {route, seasoned: false, app: false}); await sleep(1500);   /* a link opens in the browser, not in the home-screen app */
+      ok(!(await has(page, ".inv")), what + ": kein Film");
+      ok(/@tester/.test(await txt(page, ".onb h2")) && await has(page, '.onb input[type="email"]') && await has(page, '.onb input[type="password"]'), what + ": sofort „@tester hat dich eingeladen“ mit Konto erstellen", await txt(page, ".onb"));
+      ok(!/film=|#invite/.test(page.url()), what + ": die Adresse ist aufgeräumt", page.url());
+      ok(await page.evaluate(() => localStorage.getItem("chessnat-ref")) === "tester", what + ": der Einlader ist gemerkt");
+      await clean(page, what); await page.context().close();
+    }
+    const page = await L.open(browser, "tester"); await sleep(800);
+    const link = await page.evaluate(() => { let u = ""; const n = navigator.share; navigator.share = d => { u = d.url; return Promise.resolve(); }; return Social.shareInvite().then(() => { navigator.share = n; return u; }); });
+    ok(/\/\?ref=[a-z0-9_]+$/.test(link), "„Freunde einladen“ teilt den Link direkt zur Anmeldung, ohne Film", link);
+    await clean(page, "Einladen teilen"); await page.context().close();
+  },
   /* ---------- signing in with email and password ---------- */
   async login(browser){
     const page = await L.open(browser, null, {route: "#account"}); await sleep(600);
