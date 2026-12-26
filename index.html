@@ -2937,7 +2937,7 @@ h1.h-title{letter-spacing:-.02em}
 <script src="config.js"></script>
 <script src="platform.js"></script>
 <script>
-const CHESSNAT_BUILD = "1797778806";
+const CHESSNAT_BUILD = "1798308762";
 /* ===== Languages: English is built in; German comes as a dictionary (data/i18n_de.json).
    Every text the app shows is translated the moment it lands on the page: exact sentences by lookup,
    sentences with names or numbers in them by pattern ("{0} won" → "{0} hat gewonnen").
@@ -12230,9 +12230,10 @@ function boot(){
   /* the first screen only once the saved sign-in is back (usually a few ms, never more than 0.35 s; after that the saved sign-in stands in):
      so it opens with your calorie card, your tips and no "save your progress" box that vanishes again */
   const site = window.ChessSite; let went = false;
-  /* the invite film (?ref=<handle>#invite) starts in any case once the app stands, even if some screen was opened before the first route */
-  const wantInvite = (location.hash || "") === "#invite" || (() => { try { return new URLSearchParams(location.search).get("film") === "1"; } catch(e) { return false; } })();
-  const startInvite = () => { if (!wantInvite || typeof Invite === "undefined" || document.querySelector(".inv")) return; let r = ""; try { r = new URLSearchParams(location.search).get("ref") || localStorage.getItem("chessnat-ref") || ""; } catch(e) {} if (!App.view) App.go("home"); Invite.start(r); };
+  /* invite links (also old ones with &film=1#invite) go straight to creating an account: no film first (wish of Nat, 26.12.2026).
+     The film stays in invite.js but no longer starts by itself. The ref is kept (Social), the address is cleaned up. */
+  try { const u = new URL(location.href); if (u.hash === "#invite" || u.searchParams.has("film")){ u.searchParams.delete("film"); if (u.hash === "#invite") u.hash = ""; history.replaceState(null, "", u.pathname + u.search + u.hash); } } catch(e) {}
+  const startInvite = () => {};
   const first = () => { if (went) return; went = true; document.documentElement.classList.remove("booting"); if (!App.view) firstRoute(); startInvite(); };
   if (site && site.ready && site.sessionReady && !site.getSession()){ document.documentElement.classList.add("booting"); site.sessionReady.then(() => setTimeout(first, 0), first); setTimeout(first, 350); }
   else first();
@@ -13704,8 +13705,8 @@ const Social = (() => {
   async function refId(){ let h = null; try { h = localStorage.getItem(REF_KEY); } catch(e) {} if (!h || !sb) return null;
     const {data} = await sb.from("chess_players").select("id").eq("handle", h).maybeSingle(); try { localStorage.removeItem(REF_KEY); } catch(e) {}
     return data && data.id !== me ? data.id : null; }
-  /* the link opens the app with the invite film on top (invite.js), which hands the ref on */
-  function inviteLink(){ return location.origin + "/?ref=" + encodeURIComponent((player && player.handle) || "") + "&film=1#invite"; }
+  /* the link opens the app straight on "create an account" (with "@… invited you"), then the steps to put it on the home screen */
+  function inviteLink(){ return location.origin + "/?ref=" + encodeURIComponent((player && player.handle) || ""); }
   async function shareInvite(){
     if (!player || !player.handle){ requireId && requireId(); return; }
     const url = inviteLink(), text = I18N.lang === "de" ? `Ich lade dich zu Chess.nat ein: Schach, Natposter, Partyspiele, Kalorien, alles kostenlos. Meine ID ist @${player.handle}.` : `I'm inviting you to Chess.nat: chess, Natposter, party games, calories, all free. My ID is @${player.handle}.`;
